@@ -50,9 +50,9 @@ impl Default for Config {
                 .map(|name| Item::Named((*name).into()))
                 .collect()
         };
-        let new_box = |title: &str, color, items: &[&str]| BoxSettings {
+        let new_box = |title: &str, items: &[&str]| BoxSettings {
             title: title.into(),
-            color: Paint::Theme(color),
+            color: Paint::Theme(39),
             border: None,
             items: named(items),
         };
@@ -61,22 +61,21 @@ impl Default for Config {
             art: ArtSettings::default(),
             name: String::new(),
             title: "Welcome, {name}".into(),
-            title_color: Paint::Theme(97),
+            title_color: Paint::Theme(39),
             footer: "Anyone can cook.".into(),
-            footer_color: Paint::Theme(93),
+            footer_color: Paint::Theme(39),
             text_color: Paint::Theme(39),
             border: Border::default(),
             border_color: Paint::Theme(90),
-            dots: "●".into(),
+            dots: String::new(),
             bar: Bar::default(),
             boxes: vec![
                 new_box(
                     "Kitchen",
-                    92,
                     &["cpu", "gpu", "ram", "swap", "drives", "battery"],
                 ),
-                new_box("Chef", 96, &["os", "host", "shell", "terminal", "display"]),
-                new_box("Clock", 95, &["uptime", "date", "time"]),
+                new_box("Chef", &["os", "host", "shell", "terminal", "display"]),
+                new_box("Clock", &["uptime", "date", "time"]),
             ],
         }
     }
@@ -136,9 +135,9 @@ impl Default for Bar {
             width: 12,
             filled: '■',
             empty: '·',
-            color: Paint::Theme(92),
-            high_color: Paint::Theme(93),
-            full_color: Paint::Theme(91),
+            color: Paint::Theme(39),
+            high_color: Paint::Theme(39),
+            full_color: Paint::Theme(39),
         }
     }
 }

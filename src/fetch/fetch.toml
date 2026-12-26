@@ -11,14 +11,14 @@
 #name = ""
 #footer = "Anyone can cook."
 # Colors are the theme's, such as "cyan", "bright_cyan" or "text", or exact, such as "#8cf5a2".
-#title_color = "bright_white"
-#footer_color = "bright_yellow"
+#title_color = "text"
+#footer_color = "text"
 #text_color = "text"
 # round, square, double, heavy, ascii, tree, brackets or none.
 #border = "round"
 #border_color = "bright_black"
-# Shown once in each color of the theme. Empty for none.
-#dots = "●"
+# Shown once in each color of the theme, such as "●". Empty for none.
+#dots = ""
 
 [art]
 # Your own art is in ~/.remy/art: pictures, and .txt files with characters. `fetch --add FILE`
@@ -47,10 +47,10 @@
 #width = 12
 #filled = "■"
 #empty = "·"
-#color = "bright_green"
+#color = "text"
 # From 75% and from 90%.
-#high_color = "bright_yellow"
-#full_color = "bright_red"
+#high_color = "text"
+#full_color = "text"
 
 # The boxes. With one of your own, only yours are shown, so remove the # from those to keep.
 # Items: name (yours, see above), user (of the account), host, os, kernel, uptime, shell,
@@ -60,15 +60,15 @@
 
 #[[box]]
 #title = "Kitchen"
-#color = "bright_green"
+#color = "text"
 #items = ["cpu", "gpu", "ram", "swap", "drives", "battery"]
 
 #[[box]]
 #title = "Chef"
-#color = "bright_cyan"
+#color = "text"
 #items = ["os", "host", "shell", "terminal", "display"]
 
 #[[box]]
 #title = "Clock"
-#color = "bright_magenta"
+#color = "text"
 #items = ["uptime", "date", "time"]
