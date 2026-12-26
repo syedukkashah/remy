@@ -148,7 +148,12 @@ fn draw_box(
     for row in rows {
         let bar = row
             .part
-            .map(|part| draw_bar(config, part, row.label == "BATTERY"))
+            .map(|part| {
+                // The bar gets shorter to fit next to the text, with a space and the percentage.
+                let room = text_width.saturating_sub(row.text.chars().count() + 6);
+                let width = config.bar.width.min(room);
+                draw_bar(config, part, width, row.label == "BATTERY")
+            })
             .unwrap_or_default();
         let room = text_width.saturating_sub(width_of(&bar));
         // Without the room for both, the bar goes.
@@ -179,10 +184,10 @@ fn draw_box(
 }
 
 /// Ends in how full it is. `is_supply` is for what is good to have a lot of.
-fn draw_bar(config: &Config, part: f32, is_supply: bool) -> String {
+fn draw_bar(config: &Config, part: f32, width: usize, is_supply: bool) -> String {
     let bar = &config.bar;
     let part = part.clamp(0.0, 1.0);
-    let filled = (part * bar.width as f32).round() as usize;
+    let filled = (part * width as f32).round() as usize;
     let used = if is_supply { 1.0 - part } else { part };
     let color = match used {
         part if part >= 0.9 => &bar.full_color,
@@ -190,7 +195,7 @@ fn draw_bar(config: &Config, part: f32, is_supply: bool) -> String {
         _ => &bar.color,
     };
     let percent = format!("{:>4.0}%", part * 100.0);
-    if bar.width == 0 {
+    if width == 0 {
         return percent;
     }
     format!(
@@ -198,7 +203,7 @@ fn draw_bar(config: &Config, part: f32, is_supply: bool) -> String {
         color.code(),
         bar.filled.to_string().repeat(filled),
         config.border_color.code(),
-        bar.empty.to_string().repeat(bar.width - filled),
+        bar.empty.to_string().repeat(width - filled),
     )
 }
 
@@ -306,6 +311,18 @@ mod tests {
                 assert!(rows[0] <= max_width, "{border} {max_width}: {widths:?}");
             }
         }
+    }
+
+    #[test]
+    fn bars_shrink_to_fit() {
+        let config: Config = toml::from_str("[[box]]\nitems = ['ram']").unwrap();
+        let signs = |max_width| {
+            let text = info(&config, max_width).concat();
+            text.matches(['■', '·']).count()
+        };
+        assert_eq!(signs(100), 12);
+        assert!((1..12).contains(&signs(48)), "{}", signs(48));
+        assert_eq!(signs(30), 0);
     }
 
     #[test]
