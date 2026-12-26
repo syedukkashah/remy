@@ -40,8 +40,9 @@ To open remy by default in Windows Terminal, choose it under Settings > Startup 
   modern, glass, floating, neon or retro. Themes, fonts, glass, wallpapers, tabs, the title bar and
   effects are settings of their own, in `~/.remy/window.toml`. Changes show as soon as you save.
 - **Wallpapers:** choose a picture from the palette, or put yours in `~/.remy/wallpapers`.
-- **Greeting:** `fetch` shows character art next to facts about your computer. `fetch --gallery`
-  shows every picture, `fetch blackhole --animate` moves one, and `fetch C:/cat.png` draws your own.
+- **Greeting:** `fetch` shows facts about your computer, next to your own art. `fetch --add cat.png`
+  adds a picture, which gets drawn with characters, or a `.txt` file with ASCII art. Text with a
+  line `[frame]` between its frames moves with `fetch cat --animate`.
   `fetch --name "Chef"` changes the name it greets you by. `fetch --config` opens its settings.
 
 Put your own aliases and settings in `~/.remyrc`.

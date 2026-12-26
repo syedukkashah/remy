@@ -96,6 +96,8 @@ pub struct ArtSettings {
     pub direction: Direction,
     /// For how many seconds it moves when a shell starts.
     pub animate: f32,
+    /// How many frames it shows each second.
+    pub speed: f32,
 }
 
 impl Default for ArtSettings {
@@ -110,6 +112,7 @@ impl Default for ArtSettings {
             colors: Vec::new(),
             direction: Direction::default(),
             animate: 0.0,
+            speed: 10.0,
         }
     }
 }

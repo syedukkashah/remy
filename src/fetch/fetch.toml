@@ -21,9 +21,9 @@
 #dots = "●"
 
 [art]
-# remy, blackhole, saturn, sunset, aurora, donut, moon, city, galaxy, fire, julia, dune,
-# random or none.
-# Or your own: the path of a picture, or of a .txt file. Use single quotes: 'C:\art\cat.png'
+# Your own art is in ~/.remy/art: pictures, and .txt files with characters. `fetch --add FILE`
+# puts a file there. This is the name of one of them, random for a different one each time, none,
+# or the path of a file. Use single quotes for a path: 'C:\art\cat.png'
 #name = "random"
 # ascii, braille (small dots) or blocks (solid colors).
 #style = "ascii"
@@ -37,8 +37,10 @@
 #colors = []
 # light (from dark parts to bright ones), down or across.
 #direction = "light"
-# For how many seconds it moves when a shell starts.
+# A .txt file moves if it has several frames, with a line [frame] between them.
+# For how many seconds it moves when a shell starts, and how many frames it shows each second.
 #animate = 0.0
+#speed = 10.0
 
 [bar]
 # In characters. 0 for only a number.

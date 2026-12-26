@@ -4,7 +4,9 @@ use std::fmt::Write;
 
 use serde::Deserialize;
 
-use super::art::{Art, Color};
+use remy_picture::Picture;
+
+use super::art::{Color, color_at};
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
@@ -41,7 +43,7 @@ pub struct Look<'a> {
 }
 
 /// One `String` for each line, all `width` characters wide.
-pub fn draw(art: &Art, look: &Look, width: usize, height: usize, time: f32) -> Vec<String> {
+pub fn draw(picture: &Picture, look: &Look, width: usize, height: usize) -> Vec<String> {
     // Characters are about twice as tall as wide.
     let reach = width as f32 / (2 * height) as f32;
     (0..height)
@@ -54,7 +56,7 @@ pub fn draw(art: &Art, look: &Look, width: usize, height: usize, time: f32) -> V
                         let x = (column as f32 + 0.25 + 0.5 * across as f32) / width as f32;
                         let y = (row as f32 + 0.125 + 0.25 * down as f32) / height as f32;
                         let (x, y) = (x * 2.0 - 1.0, y * 2.0 - 1.0);
-                        recolor(art.at(x * reach, y, reach, time), look, x, y)
+                        recolor(color_at(picture, x * reach, y, reach), look, x, y)
                     })
                 });
                 match look.style {
@@ -230,7 +232,11 @@ mod tests {
 
     #[test]
     fn lines_have_the_right_width() {
-        let art = Art::named("remy").unwrap();
+        let picture = Picture {
+            original: [2, 1],
+            size: [2, 1],
+            rgba: vec![255, 255, 255, 255, 90, 90, 90, 255],
+        };
         let characters: Vec<char> = " .:#@".chars().collect();
         for style in [Style::Ascii, Style::Braille, Style::Blocks] {
             let look = Look {
@@ -240,7 +246,7 @@ mod tests {
                 colors: &[[1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
                 direction: Direction::Down,
             };
-            let lines = draw(&art, &look, 30, 15, 0.0);
+            let lines = draw(&picture, &look, 30, 15);
             assert_eq!(lines.len(), 15);
             assert!(lines.iter().all(|line| width_of(line) == 30));
             assert!(lines.iter().any(|line| line.contains("38;2;")));
