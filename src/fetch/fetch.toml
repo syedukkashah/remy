@@ -7,6 +7,8 @@
 # These texts can have every item from the list below in them, such as {name}, and {greeting},
 # which is "Good morning", "Good afternoon" or "Good evening".
 #title = "Welcome, {name}"
+# Empty for the name of your Windows account. `fetch --name "Chef"` changes it too.
+#name = ""
 #footer = "Anyone can cook."
 # Colors are the theme's, such as "cyan", "bright_cyan" or "text", or exact, such as "#8cf5a2".
 #title_color = "bright_white"
@@ -49,7 +51,7 @@
 #full_color = "bright_red"
 
 # The boxes. With one of your own, only yours are shown, so remove the # from those to keep.
-# Items: name (yours, as Windows shows it), user (of the account), host, os, kernel, uptime, shell,
+# Items: name (yours, see above), user (of the account), host, os, kernel, uptime, shell,
 # terminal, cpu, gpu, ram, swap, drives, display, battery, folder, date, time, scoop, locale.
 # Your own items: { label = "EDITOR", text = "vim" }, or with a command, which makes it slower:
 # { label = "NODE", run = "node --version" }. A box can have its own border = "double" too.

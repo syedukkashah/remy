@@ -1,5 +1,6 @@
 //! The settings of `fetch`, in `~/.remy/fetch.toml`.
 
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
@@ -25,6 +26,8 @@ pub enum OnStart {
 pub struct Config {
     pub on_start: OnStart,
     pub art: ArtSettings,
+    /// Of the person to greet. Empty for the name of the Windows account.
+    pub name: String,
     pub title: String,
     pub title_color: Paint,
     pub footer: String,
@@ -56,6 +59,7 @@ impl Default for Config {
         Self {
             on_start: OnStart::default(),
             art: ArtSettings::default(),
+            name: String::new(),
             title: "Welcome, {name}".into(),
             title_color: Paint::Theme(97),
             footer: "Anyone can cook.".into(),
@@ -245,6 +249,73 @@ pub fn load(path: &Path) -> Result<Config, String> {
     toml::from_str(text.trim_start_matches('\u{feff}')).map_err(|error| explain(error.to_string()))
 }
 
+/// Creates the settings file if there is none, so there is something to edit.
+pub fn create(path: &Path) -> io::Result<()> {
+    if let Some(folder) = path.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    match std::fs::File::create_new(path) {
+        Ok(mut file) => file.write_all(TEMPLATE.as_bytes()),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+/// Changes the name in the settings file, and leaves the rest of it as it is.
+pub fn save_name(path: &Path, name: &str) -> Result<Config, String> {
+    let config = load(path)?;
+    let write = || {
+        create(path)?;
+        let text = std::fs::read_to_string(path)?;
+        let text = with_name(text.trim_start_matches('\u{feff}'), name);
+        // Not written in place, which would lose the settings if the disk is full.
+        let new = path.with_extension("toml.new");
+        std::fs::write(&new, &text)?;
+        // Only the name may have changed.
+        let wanted = Config {
+            name: name.into(),
+            ..config
+        };
+        if load(&new).as_ref() != Ok(&wanted) {
+            std::fs::remove_file(&new)?;
+            return Err(io::Error::other("couldn't change it, use `fetch --config`"));
+        }
+        std::fs::rename(&new, path)?;
+        Ok(wanted)
+    };
+    write().map_err(|error| format!("{}: {error}", path.display()))
+}
+
+/// The text of the settings file with another name in it.
+fn with_name(text: &str, name: &str) -> String {
+    let name = name.replace('\\', r"\\").replace('"', "\\\"");
+    let setting = format!("name = \"{name}\"\n");
+    // The settings after the first table belong to that table.
+    let mut place = None;
+    let mut start = 0;
+    for line in text.split_inclusive('\n') {
+        if line.trim_start().starts_with('[') {
+            break;
+        }
+        let is_name = |line: &str| {
+            line.strip_prefix("name")
+                .is_some_and(|rest| rest.trim_start().starts_with('='))
+        };
+        if is_name(line.trim_start()) {
+            place = Some(start..start + line.len());
+            break;
+        }
+        // The template's line, unless there is a real one further on.
+        if line.strip_prefix('#').is_some_and(is_name) {
+            place.get_or_insert(start..start + line.len());
+        }
+        start += line.len();
+    }
+    let mut text = text.to_owned();
+    text.replace_range(place.unwrap_or(0..0), &setting);
+    text
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -262,6 +333,30 @@ mod tests {
             .flat_map(|line| [line, "\n"])
             .collect();
         assert_eq!(toml::from_str(&all), Ok(Config::default()));
+    }
+
+    #[test]
+    fn changes_only_the_name() {
+        let odd = r#"Ann "the \ chef" O'Neil"#;
+        for text in [
+            TEMPLATE,
+            "",
+            "dots = ''",
+            "#name = \"\"\ntitle = 'Hi'\nname = 'Old'\n[art]\nname = 'dune'\n",
+            "[art]\nname = 'dune'",
+        ] {
+            let mut wanted: Config = toml::from_str(text).unwrap();
+            let mut text = text.to_owned();
+            for name in [odd, "Zoë", ""] {
+                text = with_name(&text, name);
+                wanted.name = name.into();
+                assert_eq!(toml::from_str(&text).as_ref(), Ok(&wanted), "{text}");
+            }
+        }
+        assert_eq!(
+            with_name(TEMPLATE, "Chef").lines().count(),
+            TEMPLATE.lines().count()
+        );
     }
 
     #[test]

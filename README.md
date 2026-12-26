@@ -42,7 +42,7 @@ To open remy by default in Windows Terminal, choose it under Settings > Startup 
 - **Wallpapers:** choose a picture from the palette, or put yours in `~/.remy/wallpapers`.
 - **Greeting:** `fetch` shows character art next to facts about your computer. `fetch --gallery`
   shows every picture, `fetch blackhole --animate` moves one, and `fetch C:/cat.png` draws your own.
-  `fetch --config` opens its settings.
+  `fetch --name "Chef"` changes the name it greets you by. `fetch --config` opens its settings.
 
 Put your own aliases and settings in `~/.remyrc`.
 

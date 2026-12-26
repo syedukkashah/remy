@@ -64,12 +64,20 @@ fn fit(text: &str, width: usize) -> String {
     short
 }
 
+/// The greeting.
+pub fn title(config: &Config) -> String {
+    fill_in(&config.title, config)
+}
+
 /// Everything next to the picture, at most `max_width` wide.
 pub fn info(config: &Config, max_width: usize) -> Vec<String> {
     let boxes: Vec<(&BoxSettings, Vec<Row>)> = config
         .boxes
         .iter()
-        .map(|settings| (settings, settings.items.iter().flat_map(rows).collect()))
+        .map(|settings| {
+            let rows = settings.items.iter().flat_map(|item| rows(item, config));
+            (settings, rows.collect())
+        })
         .filter(|(_, rows): &(_, Vec<Row>)| !rows.is_empty())
         .collect();
     let all_rows = || boxes.iter().flat_map(|(_, rows)| rows);
@@ -88,7 +96,7 @@ pub fn info(config: &Config, max_width: usize) -> Vec<String> {
     let mut lines = Vec::new();
     // A name can be longer than the window is wide.
     let shorten = |text: String| fit(&text, text.chars().count().min(max_width));
-    let title = shorten(fill_in(&config.title));
+    let title = shorten(title(config));
     if !title.is_empty() {
         lines.push(format!("{BOLD}{}{title}{RESET}", config.title_color.code()));
         lines.push(String::new());
@@ -97,7 +105,7 @@ pub fn info(config: &Config, max_width: usize) -> Vec<String> {
         draw_box(&mut lines, config, settings, rows, label_width, text_width);
         lines.push(String::new());
     }
-    let footer = shorten(fill_in(&config.footer));
+    let footer = shorten(fill_in(&config.footer, config));
     if !footer.is_empty() {
         lines.push(format!("{}{footer}{RESET}", config.footer_color.code()));
     }
@@ -209,13 +217,18 @@ fn draw_bar(config: &Config, part: f32, width: usize, is_supply: bool) -> String
     )
 }
 
-fn rows(item: &Item) -> Vec<Row> {
+fn rows(item: &Item, config: &Config) -> Vec<Row> {
     match item {
+        Item::Named(name) if name == "name" && !config.name.is_empty() => vec![Row {
+            label: "NAME".into(),
+            text: config.name.clone(),
+            part: None,
+        }],
         Item::Named(name) => info::rows(name),
         Item::Custom { label, text, run } => {
             let text = match run {
                 Some(command) => first_line(command),
-                None => fill_in(text),
+                None => fill_in(text, config),
             };
             vec![Row {
                 label: label.clone(),
@@ -240,7 +253,7 @@ fn first_line(command: &str) -> String {
 }
 
 /// `{greeting}` and every item can stand in the user's texts.
-fn fill_in(text: &str) -> String {
+fn fill_in(text: &str, config: &Config) -> String {
     let mut text = text.to_owned();
     if text.contains("{greeting}") {
         let greeting = match info::hour() {
@@ -253,7 +266,8 @@ fn fill_in(text: &str) -> String {
     for item in info::ITEMS {
         let place = format!("{{{item}}}");
         if text.contains(&place) {
-            let value = info::rows(item).into_iter().next().map(|row| row.text);
+            let rows = rows(&Item::Named(item.into()), config);
+            let value = rows.into_iter().next().map(|row| row.text);
             text = text.replace(&place, &value.unwrap_or_default());
         }
     }

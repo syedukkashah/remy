@@ -32,6 +32,7 @@ const USAGE: &str = "fetch: fetch [ART] [OPTION...]
       --only-art         leave out the facts
       --list             list the pictures
       --gallery          show all pictures
+      --name NAME        greet you by this name from now on, or '' for your Windows name
       --config           open the settings, ~/.remy/fetch.toml
 ";
 const GAP: usize = 3;
@@ -64,6 +65,8 @@ enum Action {
     Gallery,
     Config,
     Help,
+    /// Save the name to greet.
+    Name(String),
 }
 
 fn parse(args: &[String]) -> Result<Options, String> {
@@ -85,6 +88,7 @@ fn parse(args: &[String]) -> Result<Options, String> {
             "--start" => options.action = Action::Start,
             "--list" => options.action = Action::List,
             "--gallery" => options.action = Action::Gallery,
+            "--name" => options.action = Action::Name(value()?),
             "--config" => options.action = Action::Config,
             "--help" => options.action = Action::Help,
             name if !name.starts_with('-') && options.art.is_none() => {
@@ -172,7 +176,7 @@ impl<SE: ShellExtensions> Builtin<SE> for FetchCommand {
 fn run(args: &[String], out: &mut impl Write, folder: &Path, is_first: bool) -> Result<(), String> {
     let options = parse(args)?;
     let mut write = |text: &str| out.write_all(text.as_bytes()).map_err(explain);
-    match options.action {
+    match &options.action {
         Action::Help => return write(USAGE),
         Action::List => {
             let names: String = art::SCENES
@@ -180,6 +184,19 @@ fn run(args: &[String], out: &mut impl Write, folder: &Path, is_first: bool) -> 
                 .flat_map(|(name, _)| [*name, "\n"])
                 .collect();
             return write(&names);
+        }
+        Action::Name(name) => {
+            if options.art.is_some() {
+                return Err("put quotes around a name with spaces".into());
+            }
+            if name.chars().any(char::is_control) {
+                return Err("a name can only have letters and signs".into());
+            }
+            let config = config::save_name(&config::path(), name.trim())?;
+            return write(&format!(
+                "Your greeting is now: {}\n",
+                layout::title(&config)
+            ));
         }
         Action::Config => {
             let path = open_config().map_err(explain)?;
@@ -238,14 +255,7 @@ fn join(lines: &[String]) -> String {
 /// Writes the settings file if there is none, and opens it in the user's editor.
 fn open_config() -> io::Result<PathBuf> {
     let path = config::path();
-    if let Some(folder) = path.parent() {
-        std::fs::create_dir_all(folder)?;
-    }
-    match std::fs::File::create_new(&path) {
-        Ok(mut file) => file.write_all(config::TEMPLATE.as_bytes())?,
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-        Err(error) => return Err(error),
-    }
+    config::create(&path)?;
     // Windows may have no program for .toml files, but it always has Notepad.
     std::process::Command::new("notepad.exe")
         .arg(&path)
