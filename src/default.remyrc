@@ -11,6 +11,26 @@ HISTCONTROL=ignoreboth
 
 bind -x '"\C-r": __remy_history'
 
+# Alt+P switches this window to PowerShell, and Alt+P there switches back.
+# The current folder and environment go along; only the folder comes back.
+__remy_powershell() {
+    local dir_file dir
+    dir_file=$(mktemp) || return
+    REMY_DIR_FILE=$(cygpath -w "$dir_file") powershell.exe -NoLogo -NoExit -Command '
+        Set-PSReadLineKeyHandler -Chord Alt+p -ScriptBlock {
+            [Microsoft.PowerShell.PSConsoleReadLine]::RevertLine()
+            [Microsoft.PowerShell.PSConsoleReadLine]::Insert('\''exit'\'')
+            [Microsoft.PowerShell.PSConsoleReadLine]::AcceptLine()
+        }
+        $null = Register-EngineEvent PowerShell.Exiting -Action {
+            [IO.File]::WriteAllText($env:REMY_DIR_FILE, (Get-Location -PSProvider FileSystem).ProviderPath)
+        }'
+    dir=$(<"$dir_file")
+    rm -f "$dir_file"
+    [[ -z $dir || $dir == "$PWD" ]] || cd "$dir"
+}
+bind -x '"\ep": __remy_powershell'
+
 # Load git's own completions the first time they are needed.
 # Status 124 tells the shell to try again with what was just loaded.
 __remy_complete_git() {
