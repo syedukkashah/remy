@@ -6,6 +6,8 @@ Created in [T3 Code](https://t3.codes).
 
 Linux commands and PowerShell in one Windows terminal window.
 
+![Three panes over a picture of dunes: git history, a sun made of characters, and a search](assets/screenshots/panes.png)
+
 - **Bash:** runs bash syntax and scripts, using [brush](https://github.com/reubeno/brush).
 - **Linux commands:** `grep`, `sed`, `find` and the rest are the GNU versions that come with
   [Git for Windows](https://git-scm.com/download/win), which has to stay installed.
@@ -35,6 +37,13 @@ To build it yourself, get [Rust](https://rustup.rs) with the MSVC build tools an
 To open remy by default in Windows Terminal, choose it under Settings > Startup > Default profile.
 
 ## Make it yours
+
+| | |
+| --- | --- |
+| ![The greeting in amber, with mountains made of characters next to facts about the computer](assets/screenshots/greeting.png) | ![bash and PowerShell side by side, over a picture of the moon](assets/screenshots/powershell.png) |
+| `fetch` with your own art, in the retro style | bash and PowerShell side by side |
+
+![The command palette, with a list of commands, looks and themes](assets/screenshots/palette.png)
 
 - **Window:** `Ctrl+Shift+P` lists everything it can do. The `Look:` commands change it all at once:
   modern, glass, floating, neon or retro. Themes, fonts, glass, wallpapers, tabs, the title bar and
