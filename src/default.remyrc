@@ -10,3 +10,36 @@ HISTFILESIZE=20000
 HISTCONTROL=ignoreboth
 
 bind -x '"\C-r": __remy_history'
+
+# Load git's own completions the first time they are needed.
+# Status 124 tells the shell to try again with what was just loaded.
+__remy_complete_git() {
+    complete -r git
+    source "$(git --exec-path)/../../share/git/completion/git-completion.bash" 2>/dev/null
+    return 124
+}
+complete -F __remy_complete_git git
+
+# npm and docker list completions themselves when asked. Their own bash scripts
+# need features that this shell doesn't support on Windows.
+__remy_complete_by_asking() {
+    local line="${COMP_LINE:0:COMP_POINT}" words current reply
+    read -ra words <<< "$line"
+    [[ $line == *' ' ]] && words+=("")
+    current="${words[-1]}"
+    case "$1" in
+        # npm refuses to complete on Windows unless it thinks that it runs in Git Bash.
+        npm) reply=$(MSYSTEM=MINGW64 COMP_CWORD=$((${#words[@]} - 1)) COMP_LINE="$line" \
+            COMP_POINT="$COMP_POINT" npm completion -- "${words[@]}" 2>/dev/null) ;;
+        docker) reply=$(docker __completeNoDesc "${words[@]:1}" 2>/dev/null) ;;
+    esac
+    # Only the part after a word break, such as the `:` in `build:web`, gets replaced.
+    local done="${current%"$2"}" item
+    COMPREPLY=()
+    while IFS= read -r item; do
+        item="${item%$'\r'}"
+        # Docker ends its list with a line like `:4`.
+        [[ -n $item && $item != :* && $item == "$current"* ]] && COMPREPLY+=("${item#"$done"}")
+    done <<< "$reply"
+}
+complete -o default -F __remy_complete_by_asking npm docker
