@@ -31,7 +31,7 @@ winresource = { version = "0.1", default-features = false }
 
 [workspace.package]
 # Of remy and its window. See "Releases" in the README.
-version = "0.1.0"
+version = "0.2.0"
 
 [workspace]
 members = ["picture", "window"]
