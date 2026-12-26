@@ -17,9 +17,11 @@ pub enum Command {
     Split(Axis),
     Focus(Direction),
     Resize(Direction),
+    /// Between remy and PowerShell.
+    SwitchShell,
 }
 
-/// The shortcuts are those of Windows Terminal.
+/// The shortcuts are those of Windows Terminal, except for Alt+P.
 pub fn command(key: &Key, mods: ModifiersState) -> Option<Command> {
     let direction = match key {
         Key::Named(NamedKey::ArrowLeft) => Some(Direction::Left),
@@ -47,6 +49,9 @@ pub fn command(key: &Key, mods: ModifiersState) -> Option<Command> {
             _ => None,
         },
         (false, true, true, _) => direction.map(Command::Resize),
+        (false, true, false, Key::Character(c)) if c.eq_ignore_ascii_case("p") => {
+            Some(Command::SwitchShell)
+        }
         (false, true, false, _) => direction.map(Command::Focus),
         _ => None,
     }
@@ -195,6 +200,8 @@ mod tests {
         assert_eq!(typed("0", CTRL | ALT), None);
         let split = Command::Split(Axis::Vertical);
         assert_eq!(typed("_", alt_shift), Some(split));
+        assert_eq!(typed("p", ALT), Some(Command::SwitchShell));
+        assert_eq!(typed("p", CTRL | ALT), None);
 
         let left = |mods| command(&Key::Named(NamedKey::ArrowLeft), mods);
         assert_eq!(left(ALT), Some(Command::Focus(Direction::Left)));

@@ -36,6 +36,6 @@ Put your own aliases and settings in `~/.remyrc`.
 ## Develop
 
 ```sh
-cargo test
-cargo clippy --all-targets
+cargo test --workspace
+cargo clippy --workspace --all-targets
 ```

@@ -29,7 +29,15 @@ __remy_powershell() {
     rm -f "$dir_file"
     [[ -z $dir || $dir == "$PWD" ]] || cd "$dir"
 }
-bind -x '"\ep": __remy_powershell'
+if [[ -z $REMY_WINDOW_DIR ]]; then
+    bind -x '"\ep": __remy_powershell'
+else
+    # The remy window switches by itself, and presses Alt+P to bring along the folder.
+    # Programs started from here, such as an editor with its own terminal, must not report too.
+    export -n REMY_WINDOW_DIR
+    __remy_go() { cd "$(<"$REMY_WINDOW_DIR/go")"; }
+    bind -x '"\ep": __remy_go'
+fi
 
 # Load git's own completions the first time they are needed.
 # Status 124 tells the shell to try again with what was just loaded.

@@ -8,6 +8,7 @@ mod pane;
 mod screen;
 mod session;
 mod settings;
+mod shell;
 mod splits;
 mod tab_bar;
 mod view;
@@ -19,6 +20,7 @@ use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::window::WindowId;
 
+use shell::Kind;
 use splits::PaneId;
 use window::TabWindow;
 
@@ -62,6 +64,7 @@ fn show_error(message: &str) {
 }
 
 /// remy.exe next to this program, or else the one on PATH.
+#[cfg(not(test))]
 fn remy_path() -> String {
     std::env::current_exe()
         .ok()
@@ -71,9 +74,19 @@ fn remy_path() -> String {
         .unwrap_or_else(|| "remy.exe".into())
 }
 
+/// The remy.exe that Cargo built. Tests are in a folder somewhere below it.
+#[cfg(test)]
+fn remy_path() -> String {
+    let test = std::env::current_exe().unwrap();
+    let mut paths = test.ancestors().map(|folder| folder.join("remy.exe"));
+    let remy = paths.find(|path| path.exists());
+    let remy = remy.expect("remy.exe should be built first, with `cargo build --workspace`");
+    remy.to_str().unwrap().into()
+}
+
 /// What other threads send to the window.
 enum UserEvent {
-    Term(PaneId, TermEvent),
+    Term(PaneId, Kind, TermEvent),
     SettingsChanged,
 }
 
@@ -107,7 +120,7 @@ impl ApplicationHandler<UserEvent> for App {
             return;
         };
         match event {
-            UserEvent::Term(pane, event) => window.on_term_event(pane, event),
+            UserEvent::Term(pane, kind, event) => window.on_term_event(pane, kind, event),
             UserEvent::SettingsChanged => window.load_settings(),
         }
         if window.is_empty() {
@@ -135,5 +148,6 @@ impl ApplicationHandler<UserEvent> for App {
 
     fn exiting(&mut self, _: &ActiveEventLoop) {
         self.window = None;
+        shell::delete_all_messages();
     }
 }

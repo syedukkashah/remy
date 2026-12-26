@@ -18,9 +18,10 @@ use crate::keys::{self, Command};
 use crate::pane::Pane;
 use crate::screen::Screen;
 use crate::settings::{self, Settings};
+use crate::shell::Kind;
 use crate::splits::{self, Axis, PaneId, Placement, Splits};
 use crate::tab_bar::{self, Action};
-use crate::{Error, TITLE, UserEvent, remy_path, view};
+use crate::{Error, TITLE, UserEvent, view};
 
 struct Tab {
     splits: Splits,
@@ -46,7 +47,7 @@ pub struct TabWindow {
     settings: Settings,
     /// Why the settings file can't be used. The last good settings stay.
     settings_error: Option<String>,
-    /// Why the last new pane has no shell.
+    /// Why the last shell didn't start.
     shell_error: Option<String>,
     window: Arc<Window>,
     focused: bool,
@@ -156,7 +157,7 @@ impl TabWindow {
         let titles: Vec<String> = self
             .tabs
             .iter()
-            .map(|tab| self.panes[&tab.active].title.clone())
+            .map(|tab| self.panes[&tab.active].title().to_owned())
             .collect();
         let mut action = None;
         let mut dragged = None;
@@ -228,7 +229,8 @@ impl TabWindow {
         Ok(())
     }
 
-    /// Starts the shells of new panes. Fails only if the window would be left without any shell.
+    /// Starts the shells that are shown for the first time.
+    /// Fails only if the window would be left without any shell.
     fn start_shells(&mut self) -> Result<(), Error> {
         let waiting: Vec<_> = self
             .panes
@@ -239,11 +241,15 @@ impl TabWindow {
             let Some(pane) = self.panes.get_mut(&id) else {
                 continue;
             };
-            let proxy = self.proxy.clone();
+            let (proxy, kind) = (self.proxy.clone(), pane.shown());
             // Sending fails only while the window is closing.
-            let on_event = move |event| drop(proxy.send_event(UserEvent::Term(id, event)));
+            let on_event = move |event| drop(proxy.send_event(UserEvent::Term(id, kind, event)));
             match pane.start_shell(size, on_event) {
                 Ok(()) => self.shell_error = None,
+                Err(error) if pane.show_remaining() => {
+                    self.shell_error = Some(error.to_string());
+                    self.update_active();
+                }
                 Err(error) if self.panes.len() == 1 => return Err(error),
                 Err(error) => {
                     self.shell_error = Some(error.to_string());
@@ -255,24 +261,29 @@ impl TabWindow {
         Ok(())
     }
 
-    pub fn on_term_event(&mut self, id: PaneId, event: TermEvent) {
+    pub fn on_term_event(&mut self, id: PaneId, kind: Kind, event: TermEvent) {
         // Events of a closed pane can still arrive.
         let Some(pane) = self.panes.get_mut(&id) else {
             return;
         };
         match event {
-            TermEvent::Exit => self.close_pane(id),
+            TermEvent::Exit => {
+                if pane.on_exit(kind) {
+                    self.update_active();
+                } else {
+                    self.close_pane(id);
+                }
+            }
             TermEvent::Wakeup => {
                 let tab = self.tabs.get(self.current);
-                if tab.is_some_and(|tab| tab.splits.contains(id)) {
+                if pane.shown() == kind && tab.is_some_and(|tab| tab.splits.contains(id)) {
                     self.window.request_redraw();
                 }
             }
-            // Windows first names the console after the program's path.
-            TermEvent::Title(title) if title != remy_path() => self.set_title(id, title),
-            TermEvent::Title(_) | TermEvent::ResetTitle => self.set_title(id, TITLE.into()),
+            TermEvent::Title(title) => self.set_title(id, kind, Some(title)),
+            TermEvent::ResetTitle => self.set_title(id, kind, None),
             TermEvent::ClipboardStore(_, text) => self.egui.set_clipboard_text(text),
-            event => pane.answer(event, &self.settings.palette()),
+            event => pane.answer(kind, event, &self.settings.palette()),
         }
     }
 
@@ -459,6 +470,13 @@ impl TabWindow {
                 }
                 self.window.request_redraw();
             }
+            Command::SwitchShell => {
+                if let Some(pane) = self.active_pane() {
+                    pane.switch_shell();
+                }
+                self.reveal_tab = true;
+                self.update_active();
+            }
         }
         true
     }
@@ -482,16 +500,15 @@ impl TabWindow {
             pane.set_focused(self.focused && Some(*id) == active);
         }
         if let Some(pane) = active.and_then(|id| self.panes.get(&id)) {
-            self.window.set_title(&pane.title);
+            self.window.set_title(pane.title());
         }
         self.window.request_redraw();
     }
 
-    fn set_title(&mut self, id: PaneId, title: String) {
+    fn set_title(&mut self, id: PaneId, kind: Kind, title: Option<String>) {
         if let Some(pane) = self.panes.get_mut(&id)
-            && pane.title != title
+            && pane.set_title(kind, title)
         {
-            pane.title = title;
             // The tab may have grown out of view.
             self.reveal_tab |= self.tabs.get(self.current).is_some_and(|t| t.active == id);
             self.update_active();

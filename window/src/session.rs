@@ -3,6 +3,7 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::io;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::thread::JoinHandle;
 
@@ -12,6 +13,7 @@ use alacritty_terminal::grid::{Dimensions, Scroll};
 use alacritty_terminal::sync::FairMutex;
 use alacritty_terminal::term::{Config, Term, TermMode};
 use alacritty_terminal::tty::{self, Pty, Shell};
+use windows_sys::Win32::System::Console::SetConsoleCtrlHandler;
 
 /// Passes terminal events to whoever owns the session.
 #[derive(Clone)]
@@ -65,24 +67,34 @@ pub struct Session {
 }
 
 impl Session {
-    /// Starts `program`. `on_event` is called from the thread that reads its output.
-    pub fn spawn(
+    /// Starts `program` in `folder`, or else in the window's own folder.
+    /// `on_event` is called from the thread that reads its output.
+    pub fn spawn<const N: usize>(
         program: &str,
         args: Vec<String>,
+        folder: Option<PathBuf>,
+        env: [(&str, String); N],
         size: Size,
         on_event: impl Fn(Event) + Send + Sync + 'static,
     ) -> io::Result<Self> {
         let options = tty::Options {
             // The program name is not escaped for us, and its path may have spaces.
             shell: Some(Shell::new(format!("\"{program}\""), args)),
+            escape_args: true,
+            working_directory: folder,
             drain_on_exit: true,
             env: HashMap::from([
                 ("TERM".into(), "xterm-256color".into()),
                 ("COLORTERM".into(), "truecolor".into()),
                 ("TERM_PROGRAM".into(), "remy".into()),
-            ]),
-            ..Default::default()
+            ])
+            .into_iter()
+            .chain(env.map(|(name, value)| (name.into(), value)))
+            .collect(),
         };
+        // Programs inherit whether Ctrl+C is ignored, and whatever started the window may ignore it.
+        // SAFETY: Without a handler, this only sets that flag for this process.
+        unsafe { SetConsoleCtrlHandler(None, 0) };
         let pty = tty::new(&options, size.into(), 0)?;
         let listener = Listener(Arc::new(on_event));
         let term = Term::new(Config::default(), &size, listener.clone());
@@ -205,10 +217,11 @@ mod tests {
     #[test]
     fn runs_a_shell_and_resizes_it() {
         let (tx, rx) = mpsc::channel();
-        let mut session = Session::spawn("cmd.exe", vec!["/q".into()], SIZE, move |event| {
-            let _ = tx.send(event);
-        })
-        .unwrap();
+        let mut session =
+            Session::spawn("cmd.exe", vec!["/q".into()], None, [], SIZE, move |event| {
+                let _ = tx.send(event);
+            })
+            .unwrap();
         session.type_input(&b"echo %TERM_PROGRAM%-works\r"[..]);
         wait_for(&session, &rx, |text| text.contains("remy-works"));
 

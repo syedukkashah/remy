@@ -227,7 +227,7 @@ mod tests {
 
     #[test]
     fn creates_and_watches_the_file() {
-        let folder = std::env::temp_dir().join(format!("remy-window-{}", std::process::id()));
+        let folder = std::env::temp_dir().join(format!("remy-settings-{}", std::process::id()));
         let path = folder.join("window.toml");
         create(&path).unwrap();
         assert_eq!(Settings::load(&path), Ok(Settings::default()));
