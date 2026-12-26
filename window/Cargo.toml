@@ -12,14 +12,14 @@ egui-wgpu = { version = "0.38", default-features = false, features = ["winit"] }
 egui-winit = "0.38"
 fontdb = "0.24"
 pollster = "0.4"
+remy-picture = { path = "../picture" }
 serde = { version = "1", features = ["derive"] }
 toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
 toml_edit = "0.25"
 wgpu = { version = "30", default-features = false, features = ["dx12", "parking_lot", "std", "wgsl"] }
 winit = "0.30"
-# The version that wgpu uses. For COM: Windows decodes pictures and shows the dialog to pick one.
+# The version that wgpu uses. For the dialog to pick a picture.
 windows = { version = "0.62", features = [
-    "Win32_Graphics_Imaging",
     "Win32_System_Com",
     "Win32_UI_Shell",
     "Win32_UI_Shell_Common",

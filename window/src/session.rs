@@ -73,11 +73,11 @@ pub struct Session {
 impl Session {
     /// Starts `program` in `folder`, or else in the window's own folder.
     /// `on_event` is called from the thread that reads its output.
-    pub fn spawn<const N: usize>(
+    pub fn spawn(
         program: &str,
         args: Vec<String>,
         folder: Option<PathBuf>,
-        env: [(&str, String); N],
+        env: Vec<(&str, String)>,
         size: Size,
         on_event: impl Fn(Event) + Send + Sync + 'static,
     ) -> io::Result<Self> {
@@ -93,7 +93,7 @@ impl Session {
                 ("TERM_PROGRAM".into(), "remy".into()),
             ])
             .into_iter()
-            .chain(env.map(|(name, value)| (name.into(), value)))
+            .chain(env.into_iter().map(|(name, value)| (name.into(), value)))
             .collect(),
         };
         // Programs inherit whether Ctrl+C is ignored, and whatever started the window may ignore it.
@@ -242,11 +242,17 @@ mod tests {
     #[test]
     fn runs_a_shell_and_resizes_it() {
         let (tx, rx) = mpsc::channel();
-        let mut session =
-            Session::spawn("cmd.exe", vec!["/q".into()], None, [], SIZE, move |event| {
+        let mut session = Session::spawn(
+            "cmd.exe",
+            vec!["/q".into()],
+            None,
+            Vec::new(),
+            SIZE,
+            move |event| {
                 let _ = tx.send(event);
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
         session.type_input(&b"echo %TERM_PROGRAM%-works\r"[..]);
         wait_for(&session, &rx, |text| text.contains("remy-works"));
 

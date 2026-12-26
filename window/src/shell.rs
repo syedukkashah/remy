@@ -6,7 +6,7 @@
 //! remy's side of this is in `backend.rs` and `default.remyrc`, PowerShell's in `powershell.ps1`.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::{fs, io};
 
 use alacritty_terminal::event::Event;
@@ -77,11 +77,17 @@ impl Shell {
         let program = kind.program();
         let explain = |error| format!("Can't start {program}: {error}");
         let messages = Messages::new().map_err(explain)?;
+        let mut environment = vec![("REMY_WINDOW_DIR", messages.0.to_string_lossy().into())];
+        // Only the first shell greets the user, unless the settings of `fetch` say otherwise.
+        static HAS_STARTED: AtomicBool = AtomicBool::new(false);
+        if !HAS_STARTED.swap(true, Ordering::Relaxed) {
+            environment.push(("REMY_FIRST_SHELL", "1".into()));
+        }
         let session = Session::spawn(
             &program,
             kind.args(),
             folder.filter(|folder| folder.is_dir()),
-            [("REMY_WINDOW_DIR", messages.0.to_string_lossy().into())],
+            environment,
             size,
             on_event,
         )

@@ -1,0 +1,9 @@
+[package]
+name = "remy-picture"
+version = "0.1.0"
+edition = "2024"
+description = "Reads pictures with the decoders of Windows"
+publish = false
+
+[dependencies]
+windows = { version = "0.62", features = ["Win32_Graphics_Imaging", "Win32_System_Com"] }

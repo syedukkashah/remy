@@ -1,20 +1,12 @@
-//! Pictures for the background. Windows decodes them, so every format that it knows works.
+//! Pictures for the background.
 
 use std::path::{Path, PathBuf};
 
-use windows::Win32::Foundation::GENERIC_READ;
-use windows::Win32::Graphics::Imaging::{
-    CLSID_WICImagingFactory, GUID_WICPixelFormat32bppPRGBA, IWICImagingFactory,
-    WICBitmapDitherTypeNone, WICBitmapInterpolationModeFant, WICBitmapPaletteTypeCustom,
-    WICDecodeMetadataCacheOnDemand,
-};
-use windows::Win32::System::Com::{
-    CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
-    CoTaskMemFree, CoUninitialize,
-};
+use remy_picture::{Com, fit};
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree};
 use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use windows::Win32::UI::Shell::{FileOpenDialog, IFileOpenDialog, SIGDN_FILESYSPATH};
-use windows::core::{HSTRING, w};
+use windows::core::w;
 
 use crate::settings;
 
@@ -42,25 +34,6 @@ impl Picture {
             size: [1, 1],
             stored: [1, 1],
             rgba: vec![0; 4],
-        }
-    }
-}
-
-/// Lets COM work on this thread for as long as it lives.
-struct Com(bool);
-
-impl Com {
-    fn start() -> Self {
-        // SAFETY: every successful call is undone once, on the same thread.
-        Self(unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok())
-    }
-}
-
-impl Drop for Com {
-    fn drop(&mut self) {
-        if self.0 {
-            // SAFETY: see `start`.
-            unsafe { CoUninitialize() };
         }
     }
 }
@@ -96,9 +69,17 @@ fn resolve(image: &str) -> PathBuf {
 pub fn load(image: &str, blur: f32) -> Result<Picture, String> {
     let path = resolve(image);
     let explain = |error: String| format!("Can't show the picture {}: {error}", path.display());
-    // The error from the decoder doesn't say it as well.
-    std::fs::metadata(&path).map_err(|error| explain(error.to_string()))?;
-    let mut picture = decode(&path, blur > 0.0).map_err(|error| explain(error.message()))?;
+    let max_side = if blur > 0.0 {
+        MAX_BLURRED_SIDE
+    } else {
+        MAX_SIDE
+    };
+    let read = remy_picture::load(&path, max_side).map_err(explain)?;
+    let mut picture = Picture {
+        size: fit(read.original, MAX_SIDE),
+        stored: read.size,
+        rgba: read.rgba,
+    };
     let radius = (blur * MAX_BLUR_RADIUS).ceil() as usize;
     if radius > 0 {
         // Three of these look like a smooth, round blur.
@@ -107,50 +88,6 @@ pub fn load(image: &str, blur: f32) -> Result<Picture, String> {
         }
     }
     Ok(picture)
-}
-
-fn decode(path: &Path, small: bool) -> windows::core::Result<Picture> {
-    let _com = Com::start();
-    let fit = |[width, height]: [u32; 2], max: u32| {
-        let scale = (f64::from(max) / f64::from(width.max(height).max(1))).min(1.0);
-        [width, height].map(|side| ((f64::from(side) * scale).round() as u32).max(1))
-    };
-    // SAFETY: plain COM calls. `rgba` has room for the size that is asked for.
-    unsafe {
-        let factory: IWICImagingFactory =
-            CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
-        let decoder = factory.CreateDecoderFromFilename(
-            &HSTRING::from(path),
-            None,
-            GENERIC_READ,
-            WICDecodeMetadataCacheOnDemand,
-        )?;
-        let frame = decoder.GetFrame(0)?;
-        let mut original = [0, 0];
-        let [width, height] = &mut original;
-        frame.GetSize(width, height)?;
-        let size = fit(original, MAX_SIDE);
-        let stored = if small {
-            fit(size, MAX_BLURRED_SIDE)
-        } else {
-            size
-        };
-        let scaler = factory.CreateBitmapScaler()?;
-        scaler.Initialize(&frame, stored[0], stored[1], WICBitmapInterpolationModeFant)?;
-        let converter = factory.CreateFormatConverter()?;
-        converter.Initialize(
-            &scaler,
-            &GUID_WICPixelFormat32bppPRGBA,
-            WICBitmapDitherTypeNone,
-            None,
-            0.0,
-            WICBitmapPaletteTypeCustom,
-        )?;
-        let stride = stored[0] * 4;
-        let mut rgba = vec![0; stride as usize * stored[1] as usize];
-        converter.CopyPixels(std::ptr::null(), stride, &mut rgba)?;
-        Ok(Picture { size, stored, rgba })
-    }
 }
 
 /// Replaces each pixel with the average of those up to `radius` away, along both axes.

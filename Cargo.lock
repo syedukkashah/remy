@@ -3144,8 +3144,19 @@ dependencies = [
  "brush-interactive",
  "crossterm",
  "nucleo-matcher",
+ "remy-picture",
+ "serde",
  "tokio",
+ "toml",
+ "windows-sys 0.61.2",
  "winresource",
+]
+
+[[package]]
+name = "remy-picture"
+version = "0.1.0"
+dependencies = [
+ "windows",
 ]
 
 [[package]]
@@ -3158,6 +3169,7 @@ dependencies = [
  "egui-winit",
  "fontdb",
  "pollster",
+ "remy-picture",
  "serde",
  "toml",
  "toml_edit",

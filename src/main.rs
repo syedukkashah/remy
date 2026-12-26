@@ -5,6 +5,7 @@
 //! and fuzzy history search.
 
 mod backend;
+mod fetch;
 mod history_search;
 mod jump;
 mod launcher;
@@ -106,6 +107,7 @@ async fn run(invocation: Invocation) -> Result<u8, Error> {
         .shell_name(invocation.name)
         .shell_args(invocation.args.clone())
         .default_builtins(BuiltinSet::BashMode)
+        .builtin("fetch", Registration::of::<fetch::FetchCommand>())
         .builtin("z", Registration::of::<jump::JumpCommand>())
         .builtin(
             history_search::BUILTIN_NAME,

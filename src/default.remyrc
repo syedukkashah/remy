@@ -71,3 +71,7 @@ __remy_complete_by_asking() {
     done <<< "$reply"
 }
 complete -o default -F __remy_complete_by_asking npm docker
+
+# Shows itself only if ~/.remy/fetch.toml says so.
+fetch --start
+unset REMY_FIRST_SHELL

@@ -1,0 +1,68 @@
+# Settings for `fetch`. Remove the # in front of a setting to change it.
+# `fetch --help` lists what can be tried out without changing this file.
+
+# When a shell shows it by itself: first (only the first shell of a window), always or never.
+#on_start = "first"
+
+# These texts can have {greeting}, {user} and every item from the list below in them.
+#title = "{greeting}, {user}"
+#footer = "Anyone can cook."
+# Colors are the theme's, such as "cyan", "bright_cyan" or "text", or exact, such as "#8cf5a2".
+#title_color = "bright_white"
+#footer_color = "bright_yellow"
+#text_color = "text"
+# round, square, double, heavy, ascii, tree, brackets or none.
+#border = "round"
+#border_color = "bright_black"
+# Shown once in each color of the theme. Empty for none.
+#dots = "●"
+
+[art]
+# remy, blackhole, saturn, sunset, aurora, donut, moon, city, galaxy, fire, julia, random or none.
+# Or your own: the path of a picture, or of a .txt file. Use single quotes: 'C:\art\cat.png'
+#name = "random"
+# ascii, braille (small dots) or blocks (solid colors).
+#style = "ascii"
+# In characters. It gets smaller by itself if the window is.
+#width = 46
+#height = 23
+# For the ascii style: from faint to dense, and whether to follow the outlines.
+#characters = " .:-=+*#%@"
+#edges = true
+# Your own colors, two or more, such as ["#ff5f6d", "#ffc371"]. Empty for the picture's own.
+#colors = []
+# light (from dark parts to bright ones), down or across.
+#direction = "light"
+# For how many seconds it moves when a shell starts.
+#animate = 0.0
+
+[bar]
+# In characters. 0 for only a number.
+#width = 12
+#filled = "■"
+#empty = "·"
+#color = "bright_green"
+# From 75% and from 90%.
+#high_color = "bright_yellow"
+#full_color = "bright_red"
+
+# The boxes. With one of your own, only yours are shown, so remove the # from those to keep.
+# Items: user, host, os, kernel, uptime, shell, terminal, cpu, gpu, ram, swap, drives, display,
+# battery, folder, date, time, scoop, locale.
+# Your own items: { label = "EDITOR", text = "vim" }, or with a command, which makes it slower:
+# { label = "NODE", run = "node --version" }. A box can have its own border = "double" too.
+
+#[[box]]
+#title = "Kitchen"
+#color = "bright_green"
+#items = ["cpu", "gpu", "ram", "swap", "drives", "battery"]
+
+#[[box]]
+#title = "Chef"
+#color = "bright_cyan"
+#items = ["os", "host", "shell", "terminal", "display"]
+
+#[[box]]
+#title = "Clock"
+#color = "bright_magenta"
+#items = ["uptime", "date", "time"]

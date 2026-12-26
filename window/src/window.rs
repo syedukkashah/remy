@@ -243,7 +243,6 @@ impl TabWindow {
     }
 
     pub fn redraw(&mut self) -> Result<(), Error> {
-        let pixels = self.window.inner_size();
         let Some(tab) = self.tabs.get(self.current) else {
             return Ok(());
         };
