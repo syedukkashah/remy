@@ -1,2 +1,4 @@
-# Bash cannot read CRLF line endings.
-*.remyrc text eol=lf
+# Files are compiled into the programs, and bash cannot read CRLF line endings, so every checkout
+# has to be the same. The `-text` files are binary.
+* text=auto eol=lf
+*.bin -text
