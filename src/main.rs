@@ -4,7 +4,9 @@
 //! are the GNU builds shipped with Git for Windows. This crate adds the prompt, directory jumping,
 //! and fuzzy history search.
 
+mod backend;
 mod launcher;
+mod prompt;
 mod unix_tools;
 
 use std::io::IsTerminal;
@@ -14,7 +16,7 @@ use std::sync::Arc;
 
 use brush_builtins::{BuiltinSet, ShellBuilderExt};
 use brush_core::{ProfileLoadBehavior, RcLoadBehavior, Shell, SourceInfo};
-use brush_interactive::{InteractiveOptions, InteractiveShell, ReedlineInputBackend, UIOptions};
+use brush_interactive::{InteractiveOptions, InteractiveShell, UIOptions};
 
 const DEFAULT_RC: &str = include_str!("default.remyrc");
 const USAGE: &str = "usage: remy [-c COMMAND [NAME [ARG...]] | SCRIPT [ARG...]]";
@@ -132,7 +134,7 @@ async fn run_interactive(shell: Shell<launcher::Extensions>) -> Result<u8, Error
     let home = std::env::home_dir().unwrap_or_default();
     let shell = Arc::new(tokio::sync::Mutex::new(shell));
 
-    let mut input = ReedlineInputBackend::new(&UIOptions::builder().build(), &shell)?;
+    let mut input = backend::RemyBackend::new(&UIOptions::builder().build(), &shell)?;
     {
         // Runs after the backend exists, because `bind` needs its key bindings.
         let mut shell = shell.lock().await;
