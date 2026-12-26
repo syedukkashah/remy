@@ -315,14 +315,25 @@ mod tests {
 
     #[test]
     fn bars_shrink_to_fit() {
-        let config: Config = toml::from_str("[[box]]\nitems = ['ram']").unwrap();
-        let signs = |max_width| {
-            let text = info(&config, max_width).concat();
-            text.matches(['■', '·']).count()
+        let config = Config::default();
+        let row = Row {
+            label: "RAM".into(),
+            text: "8.00 GiB / 16.00 GiB".into(),
+            part: Some(0.5),
         };
-        assert_eq!(signs(100), 12);
-        assert!((1..12).contains(&signs(48)), "{}", signs(48));
-        assert_eq!(signs(30), 0);
+        let signs = |text_width| {
+            let mut lines = Vec::new();
+            let rows = std::slice::from_ref(&row);
+            draw_box(&mut lines, &config, &config.boxes[0], rows, 3, text_width);
+            assert!(
+                lines
+                    .windows(2)
+                    .all(|pair| width_of(&pair[0]) == width_of(&pair[1]))
+            );
+            lines.concat().matches(['■', '·']).count()
+        };
+        // The text has 20 characters, and the space and the percentage have 6.
+        assert_eq!([20, 26, 31, 38, 60].map(signs), [0, 0, 5, 12, 12]);
     }
 
     #[test]
