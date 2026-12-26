@@ -18,7 +18,8 @@
 #dots = "●"
 
 [art]
-# remy, blackhole, saturn, sunset, aurora, donut, moon, city, galaxy, fire, julia, random or none.
+# remy, blackhole, saturn, sunset, aurora, donut, moon, city, galaxy, fire, julia, dune,
+# random or none.
 # Or your own: the path of a picture, or of a .txt file. Use single quotes: 'C:\art\cat.png'
 #name = "random"
 # ascii, braille (small dots) or blocks (solid colors).

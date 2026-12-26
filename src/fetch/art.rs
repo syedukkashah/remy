@@ -13,7 +13,7 @@ pub type Color = [f32; 3];
 /// 1 at the bottom. How far x goes depends on the shape of the picture.
 pub type Scene = fn(f32, f32, f32) -> Color;
 
-pub const SCENES: [(&str, Scene); 11] = [
+pub const SCENES: [(&str, Scene); 12] = [
     ("remy", remy),
     ("blackhole", black_hole),
     ("saturn", saturn),
@@ -25,6 +25,7 @@ pub const SCENES: [(&str, Scene); 11] = [
     ("galaxy", galaxy),
     ("fire", fire),
     ("julia", julia),
+    ("dune", dune),
 ];
 
 pub enum Art {
@@ -508,6 +509,154 @@ fn fire(x: f32, y: f32, time: f32) -> Color {
     let cool = mix([0.55, 0.06, 0.1], [1.0, 0.38, 0.06], (heat - 0.16) * 2.6);
     let hot = mix(cool, [1.0, 0.86, 0.3], (heat - 0.5) * 2.4);
     mix(hot, [1.0, 0.98, 0.85], (heat - 0.92) * 2.5)
+}
+
+/// A worm leaps over the desert, under two moons, while someone watches.
+fn dune(x: f32, y: f32, time: f32) -> Color {
+    // How far along its way the worm is. It is gone for a moment before it comes back.
+    let head = (time / 9.0 + 0.42).fract() * 1.9;
+    let front = 0.5 + 0.07 * (x * 2.3 + 0.6).sin() + 0.03 * (x * 5.1).cos();
+
+    // Someone in a cloak, on the closest dune.
+    let (walker_x, walker_y) = (x + 0.78 - 0.02 * (time * 0.7).sin(), y - 0.4);
+    let cloak = 0.022 + 0.24 * (walker_y + 0.09).max(0.0);
+    let is_head = walker_x.hypot(walker_y + 0.12) < 0.034;
+    if is_head || ((-0.09..0.12).contains(&walker_y) && walker_x.abs() < cloak) {
+        return [0.55, 0.85, 1.0];
+    }
+    if y > front {
+        return sand(x, y - front, time, 0.0);
+    }
+    if let Some(color) = worm(x, y, head, time) {
+        return color;
+    }
+    // Sand flies up where the worm comes out and where it goes back in.
+    for (place, start) in [(WORM_X - WORM_WIDTH, 0.0), (WORM_X + WORM_WIDTH, 1.0)] {
+        let since = head - start;
+        let strength = smooth(-0.04, 0.1, since) * smooth(0.85, 0.5, since);
+        let (across, up) = (x - place, front - y);
+        let reach = 0.24 + 0.7 * up;
+        let grains = noise(
+            x * 16.0 - across * 20.0 * time.fract(),
+            y * 13.0 + time * 7.0,
+        );
+        let cloud = smooth(reach, 0.0, across.abs()) * smooth(0.55, 0.0, up) * strength;
+        if grains * cloud > 0.1 {
+            return scale([1.0, 0.75, 0.42], 0.4 + 1.2 * grains * cloud);
+        }
+    }
+
+    let middle = 0.31 + 0.09 * (1.0 - (x * 1.7 - 0.5).sin().abs());
+    if y > middle {
+        return scale(sand(x + 3.0, y - middle, time, 0.4), 0.62);
+    }
+    let far = 0.2 - 0.05 * (x * 3.1 + 1.0).sin().abs();
+    if y > far {
+        return scale([0.62, 0.26, 0.2], 0.55 + 0.8 * (y - far));
+    }
+    for (moon_x, moon_y, size) in [(-0.52, -0.56, 0.23), (-0.16, -0.76, 0.1)] {
+        let (dx, dy) = ((x - moon_x) / size, (y - moon_y) / size);
+        if dx.hypot(dy) < 1.0 {
+            let craters = 0.62 + 0.45 * clouds(dx * 2.6 + 7.0, dy * 2.6 + size * 30.0);
+            // Lit from the right.
+            let light = smooth(-0.95, 0.35, dx - dy * 0.3);
+            return scale([1.0, 0.88, 0.72], craters * (0.12 + 0.88 * light));
+        }
+    }
+    // Dust in the last light.
+    let dusk = smooth(-0.55, 0.2, y);
+    let wind = clouds(x * 1.8 - time * 0.35, y * 8.0);
+    let haze = mix([0.42, 0.12, 0.3], [1.0, 0.42, 0.16], dusk);
+    add(
+        scale(haze, dusk * dusk * (0.05 + 0.34 * wind)),
+        scale(stars(x, y, time, 0.12), 1.0 - dusk),
+    )
+}
+
+/// Lit slopes with ripples that the wind moves. `depth` is how far below the crest it is.
+fn sand(x: f32, depth: f32, time: f32, shift: f32) -> Color {
+    let ripples =
+        ((depth * 30.0 + 2.2 * (x * 3.4 + depth * 3.0).sin() - time * 0.8).sin() + 1.0) / 2.0;
+    let side = 0.5 + 0.5 * (x * 2.6 + shift + depth * 2.2).sin();
+    let crest = smooth(0.07, 0.0, depth);
+    let color = mix([0.72, 0.27, 0.12], [1.0, 0.68, 0.32], side);
+    let glint = f32::from(noise(x * 30.0 - time * 5.0, depth * 40.0) > 0.88);
+    scale(
+        color,
+        0.24 + 0.3 * ripples * side + 0.55 * crest + 0.25 * glint * side,
+    )
+}
+
+/// The middle of the worm's leap, and half its width and height.
+const WORM_X: f32 = 0.22;
+const WORM_WIDTH: f32 = 0.5;
+const WORM_HEIGHT: f32 = 0.86;
+
+/// `head` goes from 0, where it comes out of the sand, to 1, where it goes back in, and on.
+fn worm(x: f32, y: f32, head: f32, time: f32) -> Option<Color> {
+    const LENGTH: f32 = 0.85;
+    const STEPS: usize = 48;
+    const BOTTOM: f32 = 0.62;
+    let place = |part: f32| {
+        let angle = PI * (1.0 - part);
+        (
+            WORM_X + WORM_WIDTH * angle.cos(),
+            BOTTOM - WORM_HEIGHT * angle.sin(),
+        )
+    };
+    // The mouth, a little ahead of the body and wide open.
+    if (0.0..1.0).contains(&head) {
+        let (mouth_x, mouth_y) = place(head);
+        let (dx, dy) = (x - mouth_x, y - mouth_y);
+        let radius = dx.hypot(dy) / 0.215;
+        if radius < 1.0 {
+            let angle = dy.atan2(dx);
+            let gape = 0.72 + 0.06 * (time * 5.0).sin();
+            if radius > gape {
+                let lips = 0.75 + 0.25 * (angle * 3.0 + 0.5).cos();
+                return Some(scale([0.98, 0.66, 0.42], lips));
+            }
+            // Rows of teeth that point to the middle.
+            let teeth = (angle * 9.0).cos() * 0.5 + 0.5;
+            if radius > gape * (0.92 - 0.45 * teeth) {
+                return Some([1.0, 0.97, 0.86]);
+            }
+            return Some(scale(
+                [0.85, 0.12, 0.08],
+                0.12 + 0.5 * (radius / gape).powi(2),
+            ));
+        }
+    }
+    let (start, end) = ((head - LENGTH).max(0.0), head.min(1.0));
+    if start >= end {
+        return None;
+    }
+    let mut nearest = (f32::MAX, 0.0);
+    for step in 0..=STEPS {
+        let part = start + (end - start) * step as f32 / STEPS as f32;
+        let (body_x, body_y) = place(part);
+        let distance = (x - body_x).hypot(y - body_y);
+        if distance < nearest.0 {
+            nearest = (distance, part);
+        }
+    }
+    let (distance, part) = nearest;
+    // Thin at the tail.
+    let thickness = 0.175 * smooth(-0.12, 0.35, part - (head - LENGTH));
+    if distance > thickness {
+        return None;
+    }
+    let (body_x, body_y) = place(part);
+    let across = distance / thickness;
+    let round = (1.0 - across * across).sqrt();
+    // The light comes from the moons, at the top left.
+    let facing = ((body_x - x) * 0.6 + (body_y - y) * 0.8) / thickness;
+    let light = (0.35 + 0.35 * round + 0.5 * facing).clamp(0.08, 1.0);
+    // The rings are fixed to the body, so they move with it.
+    let ring = ((head - part) * 30.0).fract();
+    let groove = if ring < 0.24 { 0.32 } else { 0.8 + 0.2 * ring };
+    let skin = mix([0.6, 0.3, 0.22], [1.0, 0.74, 0.48], light);
+    Some(scale(skin, light * groove + 0.06))
 }
 
 fn julia(x: f32, y: f32, time: f32) -> Color {
