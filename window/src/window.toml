@@ -1,0 +1,38 @@
+# Settings for the remy window. They apply as soon as you save this file.
+# Remove the # in front of a setting to change it.
+
+# green, amber, ice or plain.
+#theme = "green"
+
+[font]
+#family = "Cascadia Mono"
+#size = 15
+
+# Each effect goes from 0 (off) to 1.
+[effects]
+#glow = 0.5
+#scanlines = 0.3
+#curvature = 0
+
+# These replace colors of the theme.
+[colors]
+#foreground = "#8cf5a2"
+#background = "#07100a"
+#cursor = "#8cf5a2"
+#selection = "#1f5a34"
+#black = "#16241a"
+#red = "#f0625d"
+#green = "#4fd66b"
+#yellow = "#e8b84a"
+#blue = "#5aa9f0"
+#magenta = "#c98af0"
+#cyan = "#4fd0c4"
+#white = "#c4d8c8"
+#bright_black = "#5f7a66"
+#bright_red = "#ff8a80"
+#bright_green = "#86ff9e"
+#bright_yellow = "#ffd977"
+#bright_blue = "#8cc8ff"
+#bright_magenta = "#e2b0ff"
+#bright_cyan = "#86f2e6"
+#bright_white = "#f2fff5"

@@ -13,10 +13,10 @@ use egui::epaint::text::{FontInsert, FontPriority, InsertFontFamily, VariationCo
 use egui::text::{LayoutJob, TextFormat};
 use egui::{Color32, FontData, FontDefinitions, FontFamily, FontId, Pos2, Rect, Stroke, Vec2};
 
-use crate::colors;
+use crate::colors::{Name, Palette};
 use crate::session::Size;
+use crate::settings::DEFAULT_FONT;
 
-const FONT: FontId = FontId::new(15.0, FontFamily::Monospace);
 const PADDING: f32 = 8.0;
 
 /// Where the cells are, in egui points.
@@ -27,13 +27,15 @@ pub struct Layout {
     cell: Vec2,
     /// Added after each character so that text lines up with whole-pixel cells.
     letter_spacing: f32,
+    font_size: f32,
 }
 
 impl Layout {
-    pub fn new(ctx: &egui::Context, area: Rect) -> Self {
+    pub fn new(ctx: &egui::Context, area: Rect, font_size: f32) -> Self {
         let scale = ctx.pixels_per_point();
+        let font = FontId::monospace(font_size);
         let (width, height) =
-            ctx.fonts_mut(|fonts| (fonts.glyph_width(&FONT, 'M'), fonts.row_height(&FONT)));
+            ctx.fonts_mut(|fonts| (fonts.glyph_width(&font, 'M'), fonts.row_height(&font)));
         let pixels = Vec2::new((width * scale).round(), (height * scale).round()).max(Vec2::ONE);
         let cell = pixels / scale;
         let count = |space: f32, cell: f32| ((space - 2.0 * PADDING) / cell).max(1.0) as u16;
@@ -48,6 +50,7 @@ impl Layout {
             origin: ((area.min + Vec2::splat(PADDING)) * scale).round() / scale,
             cell,
             letter_spacing: cell.x - width,
+            font_size,
         }
     }
 
@@ -98,15 +101,16 @@ pub fn draw<T: EventListener>(
     painter: &egui::Painter,
     layout: &Layout,
     term: &Term<T>,
+    palette: &Palette,
     focused: bool,
 ) {
     let content = term.renderable_content();
     let offset = content.display_offset as i32;
-    let default_bg = colors::named(NamedColor::Background, content.colors);
+    let default_bg = palette.named(NamedColor::Background, content.colors);
     painter.rect_filled(painter.clip_rect(), 0.0, default_bg);
 
     let cursor = content.cursor;
-    let cursor_color = colors::named(NamedColor::Cursor, content.colors);
+    let cursor_color = palette.named(NamedColor::Cursor, content.colors);
     let block_cursor = focused && cursor.shape == CursorShape::Block;
 
     // Text goes on top of every background, since glyphs can reach out of their cell.
@@ -114,12 +118,12 @@ pub fn draw<T: EventListener>(
     let mut fill: Option<(Rect, Color32)> = None;
     for cell in content.display_iter {
         let (line, column) = (cell.point.line.0 + offset, cell.point.column.0);
-        let (mut fg, mut bg) = colors::cell(cell.fg, cell.bg, cell.flags, content.colors);
+        let (mut fg, mut bg) = palette.cell(cell.fg, cell.bg, cell.flags, content.colors);
         if content
             .selection
             .is_some_and(|selection| selection.contains(cell.point))
         {
-            bg = colors::SELECTION;
+            bg = palette.get(Name::Selection);
         }
         let spacer = cell.flags.intersects(Flags::WIDE_CHAR_SPACER);
         let mut at = cell.point;
@@ -228,13 +232,13 @@ fn text_format(layout: &Layout, color: Color32, flags: Flags) -> TextFormat {
             Stroke::NONE
         }
     };
-    let weight = if flags.contains(Flags::BOLD) {
-        700.0
+    let (family, weight) = if flags.contains(Flags::BOLD) {
+        (bold_family(), 700.0)
     } else {
-        400.0
+        (FontFamily::Monospace, 400.0)
     };
     TextFormat {
-        font_id: FONT,
+        font_id: FontId::new(layout.font_size, family),
         extra_letter_spacing: layout.letter_spacing,
         color,
         coords: VariationCoords::new([(b"wght", weight)]),
@@ -245,23 +249,82 @@ fn text_format(layout: &Layout, color: Color32, flags: Flags) -> TextFormat {
     }
 }
 
-/// Uses Cascadia Mono, with other Windows fonts for the characters it lacks.
+/// Shows a message along the bottom edge, over the terminal.
+pub fn draw_notice(painter: &egui::Painter, text: &str, palette: &Palette) {
+    let area = painter.clip_rect();
+    let (fg, bg) = (palette.get(Name::Foreground), palette.get(Name::Background));
+    let width = area.width() - 2.0 * PADDING;
+    let galley = painter.layout(text.into(), FontId::monospace(13.0), fg, width);
+    let top = area.max.y - galley.size().y - 2.0 * PADDING;
+    painter.rect_filled(area.with_min_y(top), 0.0, bg);
+    painter.hline(area.x_range(), top, Stroke::new(2.0, fg));
+    painter.galley(Pos2::new(area.min.x + PADDING, top + PADDING), galley, fg);
+}
+
+/// Fonts either hold every weight in one file or come with a separate bold file. This family
+/// starts with the bold file, if there is one.
+fn bold_family() -> FontFamily {
+    FontFamily::Name("bold".into())
+}
+
+/// Uses the font named `family`, with other Windows fonts for the characters it lacks.
 /// egui's own fonts stay as the last resort.
-pub fn install_fonts(ctx: &egui::Context) {
+pub fn install_fonts(ctx: &egui::Context, family: &str) -> Result<(), String> {
     let mut fonts = FontDefinitions::default();
-    let chain = fonts.families.entry(FontFamily::Monospace).or_default();
-    let mut found = 0;
+    let (mut regular, mut bold) = (Vec::new(), Vec::new());
+    // The default font needs no search, which would read every installed font.
+    if family != DEFAULT_FONT {
+        let mut installed = fontdb::Database::new();
+        installed.load_system_fonts();
+        for (weight, chain) in [
+            (fontdb::Weight::NORMAL, &mut regular),
+            (fontdb::Weight::BOLD, &mut bold),
+        ] {
+            let query = fontdb::Query {
+                families: &[fontdb::Family::Name(family)],
+                weight,
+                ..Default::default()
+            };
+            let mut font = installed
+                .query(&query)
+                .and_then(|id| {
+                    installed
+                        .with_face_data(id, |data, _| data.to_vec())
+                        .zip(installed.face(id))
+                })
+                .map(|(data, face)| (FontData::from_owned(data), face.index))
+                .ok_or_else(|| format!("No font named \"{family}\" is installed."))?;
+            font.0.index = font.1;
+            let name = format!("{family} {}", weight.0);
+            fonts.font_data.insert(name.clone(), Arc::new(font.0));
+            chain.push(name);
+        }
+    }
+    let mut fallbacks = Vec::new();
     for file in ["CascadiaMono.ttf", "consola.ttf", "seguisym.ttf"] {
         if let Ok(data) = std::fs::read(windows_font(file)) {
             fonts
                 .font_data
                 .insert(file.into(), Arc::new(FontData::from_owned(data)));
-            chain.insert(found, file.into());
-            found += 1;
+            fallbacks.push(file.to_owned());
         }
     }
+    fallbacks.extend(
+        fonts
+            .families
+            .remove(&FontFamily::Monospace)
+            .unwrap_or_default(),
+    );
+    regular.extend_from_slice(&fallbacks);
+    bold.extend(fallbacks);
+    fonts.families.insert(FontFamily::Monospace, regular);
+    fonts.families.insert(bold_family(), bold);
     ctx.set_fonts(fonts);
+    Ok(())
+}
 
+/// Finds fonts for characters that no installed font in `install_fonts` has.
+pub fn add_fallback_fonts(ctx: &egui::Context) {
     // These are large, so they are read only when a character needs them.
     ctx.add_font_provider(Arc::new(
         |request: &egui::epaint::text::FallbackRequest<'_>| {
@@ -276,7 +339,7 @@ pub fn install_fonts(ctx: &egui::Context) {
             };
             let data = std::fs::read(windows_font(file)).ok()?;
             let family = InsertFontFamily {
-                family: FontFamily::Monospace,
+                family: request.family.clone(),
                 priority: FontPriority::Lowest,
             };
             Some(FontInsert::new(
@@ -309,6 +372,7 @@ mod tests {
             origin: Pos2::new(8.0, 8.0),
             cell: Vec2::new(10.0, 20.0),
             letter_spacing: 0.0,
+            font_size: 15.0,
         };
         let at = |x, y, offset| {
             let (point, side) = layout.cell_at(Pos2::new(x, y), offset);

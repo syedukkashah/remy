@@ -4,10 +4,11 @@
 
 mod colors;
 mod keys;
+mod screen;
 mod session;
+mod settings;
 mod view;
 
-use std::num::NonZeroU32;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -17,9 +18,6 @@ use alacritty_terminal::index::{Point, Side};
 use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::term::TermMode;
 use egui::{Pos2, ViewportId};
-use egui_wgpu::wgpu::PowerPreference;
-use egui_wgpu::winit::Painter;
-use egui_wgpu::{RendererOptions, WgpuConfiguration, WgpuSetup, WgpuSetupCreateNew};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::{ElementState, Ime, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
@@ -27,7 +25,10 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy}
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::{Window, WindowId};
 
+use colors::Name;
+use screen::Screen;
 use session::{Session, Size};
+use settings::Settings;
 use view::Layout;
 
 type Error = Box<dyn std::error::Error>;
@@ -81,8 +82,14 @@ fn remy_path() -> String {
         .unwrap_or_else(|| "remy.exe".into())
 }
 
+/// What other threads send to the window.
+enum UserEvent {
+    Term(TermEvent),
+    SettingsChanged,
+}
+
 struct App {
-    proxy: EventLoopProxy<TermEvent>,
+    proxy: EventLoopProxy<UserEvent>,
     pane: Option<Pane>,
     error: Option<Error>,
 }
@@ -96,7 +103,7 @@ impl App {
     }
 }
 
-impl ApplicationHandler<TermEvent> for App {
+impl ApplicationHandler<UserEvent> for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.pane.is_some() {
             return;
@@ -105,11 +112,12 @@ impl ApplicationHandler<TermEvent> for App {
         self.stop_on_error(event_loop, result);
     }
 
-    fn user_event(&mut self, event_loop: &ActiveEventLoop, event: TermEvent) {
-        if let TermEvent::Exit = event {
-            event_loop.exit();
-        } else if let Some(pane) = &mut self.pane {
-            pane.on_term_event(event);
+    fn user_event(&mut self, event_loop: &ActiveEventLoop, event: UserEvent) {
+        let Some(pane) = &mut self.pane else { return };
+        match event {
+            UserEvent::Term(TermEvent::Exit) => event_loop.exit(),
+            UserEvent::Term(event) => pane.on_term_event(event),
+            UserEvent::SettingsChanged => pane.load_settings(),
         }
     }
 
@@ -141,9 +149,12 @@ struct Pane {
     // Dropped first, so the shell closes before the window does.
     /// Started on the first redraw, when the size in cells is known.
     session: Option<Session>,
-    proxy: EventLoopProxy<TermEvent>,
-    painter: Painter,
+    proxy: EventLoopProxy<UserEvent>,
+    screen: Screen,
     egui: egui_winit::State,
+    settings: Settings,
+    /// Why the settings file can't be used. The last good settings stay.
+    settings_error: Option<String>,
     window: Arc<Window>,
     layout: Option<Layout>,
     focused: bool,
@@ -156,7 +167,7 @@ struct Pane {
 }
 
 impl Pane {
-    fn open(event_loop: &ActiveEventLoop, proxy: EventLoopProxy<TermEvent>) -> Result<Self, Error> {
+    fn open(event_loop: &ActiveEventLoop, proxy: EventLoopProxy<UserEvent>) -> Result<Self, Error> {
         // Shown after the first redraw, so it doesn't flash white.
         let attributes = Window::default_attributes()
             .with_title(TITLE)
@@ -166,34 +177,26 @@ impl Pane {
         window.set_ime_allowed(true);
 
         let ctx = egui::Context::default();
-        view::install_fonts(&ctx);
-        let setup = WgpuSetupCreateNew {
-            // Saves power. Also, on laptops with two GPUs this one usually drives the screen, and
-            // Windows can squash frames by a few pixels when it copies them from the other one.
-            power_preference: PowerPreference::LowPower,
-            ..WgpuSetupCreateNew::from_display_handle(event_loop.owned_display_handle())
-        };
-        let config = WgpuConfiguration {
-            wgpu_setup: WgpuSetup::CreateNew(setup),
-            ..Default::default()
-        };
-        let options = RendererOptions::default();
-        let mut painter = pollster::block_on(Painter::new(ctx.clone(), config, false, options));
-        pollster::block_on(painter.set_window(ViewportId::ROOT, Some(window.clone())))?;
+        view::add_fallback_fonts(&ctx);
+        let settings = Settings::default();
+        view::install_fonts(&ctx, &settings.font.family)?;
+        let screen = Screen::new(event_loop, window.clone())?;
         let egui = egui_winit::State::new(
             ctx,
             ViewportId::ROOT,
             &window,
             Some(window.scale_factor() as f32),
             None,
-            painter.max_texture_side(),
+            Some(screen.max_texture_side()),
         );
 
         let mut pane = Self {
             session: None,
             proxy,
-            painter,
+            screen,
             egui,
+            settings,
+            settings_error: None,
             window,
             layout: None,
             focused: true,
@@ -203,9 +206,41 @@ impl Pane {
             last_click: None,
             scroll_rest: 0.0,
         };
+        pane.watch_settings();
+        pane.load_settings();
         pane.redraw()?;
         pane.window.set_visible(true);
         Ok(pane)
+    }
+
+    fn watch_settings(&self) {
+        let path = settings::path();
+        // Without a file or a watcher, the window still works with the settings it can read.
+        let _ = settings::create(&path);
+        if let Some(folder) = path.parent() {
+            let proxy = self.proxy.clone();
+            let _ = settings::watch(folder, move || {
+                let _ = proxy.send_event(UserEvent::SettingsChanged);
+            });
+        }
+    }
+
+    fn load_settings(&mut self) {
+        let path = settings::path();
+        let result = Settings::load(&path).and_then(|settings| {
+            if settings.font.family != self.settings.font.family {
+                view::install_fonts(self.egui.egui_ctx(), &settings.font.family)?;
+            }
+            Ok(settings)
+        });
+        self.settings_error = match result {
+            Ok(settings) => {
+                self.settings = settings;
+                None
+            }
+            Err(error) => Some(format!("{}: {error}", path.display())),
+        };
+        self.window.request_redraw();
     }
 
     fn redraw(&mut self) -> Result<(), Error> {
@@ -215,25 +250,28 @@ impl Pane {
         }
         let input = self.egui.take_egui_input(&self.window);
         let ctx = self.egui.egui_ctx().clone();
+        let palette = self.settings.palette();
         let mut output = ctx.run_ui(input, |ui| {
-            let layout = Layout::new(ui.ctx(), ui.ctx().content_rect());
+            let layout = Layout::new(ui.ctx(), ui.ctx().content_rect(), self.settings.font.size);
             self.layout = Some(layout);
+            let painter = ui.ctx().layer_painter(egui::LayerId::background());
             if let Some(session) = &mut self.session {
                 session.resize(layout.size);
-                let painter = ui.ctx().layer_painter(egui::LayerId::background());
-                view::draw(&painter, &layout, &session.term.lock(), self.focused);
+                let term = session.term.lock();
+                view::draw(&painter, &layout, &term, &palette, self.focused);
+            }
+            if let Some(error) = &self.settings_error {
+                view::draw_notice(&painter, error, &palette);
             }
         });
         let primitives = ctx.tessellate(output.shapes, output.pixels_per_point);
-        self.painter.paint_and_update_textures(
-            ViewportId::ROOT,
-            output.pixels_per_point,
-            [0.0, 0.0, 0.0, 1.0],
+        self.screen.paint(
             &primitives,
             &mut output.textures_delta,
-            Vec::new(),
-            &self.window,
-        );
+            output.pixels_per_point,
+            self.settings.effects,
+            palette.get(Name::Background),
+        )?;
         if output
             .viewport_output
             .values()
@@ -251,7 +289,7 @@ impl Pane {
         let proxy = self.proxy.clone();
         let program = remy_path();
         // Sending fails only while the window is closing.
-        let on_event = move |event| drop(proxy.send_event(event));
+        let on_event = move |event| drop(proxy.send_event(UserEvent::Term(event)));
         Session::spawn(&program, Vec::new(), size, on_event)
             .map_err(|error| format!("Can't start {program}: {error}").into())
     }
@@ -267,7 +305,10 @@ impl Pane {
             TermEvent::ResetTitle => self.window.set_title(TITLE),
             TermEvent::ClipboardStore(_, text) => self.egui.set_clipboard_text(text),
             TermEvent::ColorRequest(index, reply) => {
-                let color = colors::lookup(index, session.term.lock().colors());
+                let color = self
+                    .settings
+                    .palette()
+                    .lookup(index, session.term.lock().colors());
                 session.write(reply(color).into_bytes());
             }
             TermEvent::TextAreaSizeRequest(reply) => {
@@ -277,7 +318,12 @@ impl Pane {
         }
     }
 
-    fn on_window_event(&mut self, event: WindowEvent) {
+    fn on_window_event(&mut self, mut event: WindowEvent) {
+        if let WindowEvent::CursorMoved { position, .. } = &mut event {
+            *position = self
+                .screen
+                .unbend(*position, self.settings.effects.curvature);
+        }
         // Keys go to the shell alone: egui would treat some as its own shortcuts.
         if !matches!(
             event,
@@ -286,14 +332,9 @@ impl Pane {
             let _ = self.egui.on_window_event(&self.window, &event);
         }
         match event {
-            WindowEvent::Resized(size) => {
-                if let (Some(width), Some(height)) =
-                    (NonZeroU32::new(size.width), NonZeroU32::new(size.height))
-                {
-                    self.painter
-                        .on_window_resized(ViewportId::ROOT, width, height);
-                    self.window.request_redraw();
-                }
+            WindowEvent::Resized(size) if size.width > 0 && size.height > 0 => {
+                self.screen.resize(size);
+                self.window.request_redraw();
             }
             WindowEvent::ScaleFactorChanged { .. } | WindowEvent::Occluded(false) => {
                 self.window.request_redraw();
