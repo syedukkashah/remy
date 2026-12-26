@@ -242,10 +242,22 @@ impl Pattern {
         });
 
         let prefix_to_remove;
-        let mut paths_so_far = if let Some(root) = absolute_root {
+        let mut paths_so_far = if let Some(mut root) = absolute_root {
             prefix_to_remove = None;
             // Skip the first component; it was consumed to determine the root.
             components.remove(0);
+            // remy: a second component can be part of the root too, as in `/c/*`.
+            if root == Path::new("/")
+                && let Some(second) = components.first()
+            {
+                let second: String = second.iter().map(|p| p.as_str()).collect();
+                let posix_path = std::path::PathBuf::from(format!("/{second}"));
+                let translated = sys::fs::translate_posix_path(&posix_path);
+                if *translated != *posix_path {
+                    root = translated.into_owned();
+                    components.remove(0);
+                }
+            }
             vec![root]
         } else {
             // Build a prefix to remove after glob expansion so results are

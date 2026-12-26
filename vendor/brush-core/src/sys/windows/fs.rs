@@ -80,6 +80,7 @@ pub fn resolve_executable(path: PathBuf) -> Option<PathBuf> {
 /// For example, if the cwd is `C:/` and there's an executable at `C:/tools/my_tool.cmd`, we expect `tools/my_tool`
 /// to resolve to the executable `my_tool.cmd` (assuming `.CMD` is part of `PATHEXT`).
 pub(crate) fn resolve_executable_path(path: PathBuf, working_dir: &Path) -> PathBuf {
+    let path = translate_posix_path(&path).into_owned();
     resolve_executable(working_dir.join(&path)).unwrap_or(path)
 }
 
@@ -142,8 +143,43 @@ impl crate::sys::fs::PathExt for Path {
 /// Splits a platform-specific PATH-like value into individual paths.
 ///
 /// On Windows, this delegates to [`std::env::split_paths`].
-pub fn split_paths<T: AsRef<OsStr> + ?Sized>(s: &T) -> std::env::SplitPaths<'_> {
-    std::env::split_paths(s)
+///
+/// remy: also accepts bash's `:` separator and `/c/...` entries, so that
+/// `PATH="$HOME/bin:$PATH"` works. The colon of a drive letter isn't a separator.
+pub fn split_paths<T: AsRef<OsStr> + ?Sized>(s: &T) -> std::vec::IntoIter<PathBuf> {
+    let mut paths = vec![];
+    for entry in std::env::split_paths(s) {
+        let entry = entry.to_string_lossy();
+        let mut start = 0;
+        for (i, _) in entry.match_indices(':') {
+            let is_drive = i == start + 1
+                && entry.as_bytes()[start].is_ascii_alphabetic()
+                && matches!(entry.as_bytes().get(i + 1), Some(b'/' | b'\\'));
+            if !is_drive {
+                paths.push(translate_posix_path(Path::new(&entry[start..i])).into_owned());
+                start = i + 1;
+            }
+        }
+        paths.push(translate_posix_path(Path::new(&entry[start..])).into_owned());
+    }
+    paths.into_iter()
+}
+
+/// remy: translates the POSIX-style paths that Git's Unix tools use to Windows ones:
+/// `/c/...` to `c:/...`, and `/tmp/...` to the user's temporary folder. Others are unchanged.
+pub fn translate_posix_path(path: &Path) -> std::borrow::Cow<'_, Path> {
+    let Some(rest) = path.to_str().and_then(|p| p.strip_prefix('/')) else {
+        return path.into();
+    };
+    let (first, rest) = rest.split_once('/').unwrap_or((rest, ""));
+    if first.len() == 1 && first.as_bytes()[0].is_ascii_alphabetic() {
+        PathBuf::from(format!("{}:/{rest}", first.to_ascii_uppercase())).into()
+    } else if first == "tmp" {
+        let temp = std::env::temp_dir();
+        if rest.is_empty() { temp } else { temp.join(rest) }.into()
+    } else {
+        path.into()
+    }
 }
 
 /// Opens a null file that will discard all I/O.
@@ -429,6 +465,13 @@ mod tests {
         assert_eq!(normalized.as_ref(), "c:/foo/bar");
         let normalized = normalize_path_separators(r"c:\foo/bar");
         assert_eq!(normalized.as_ref(), "c:/foo/bar");
+    }
+
+    #[test]
+    fn split_paths_accepts_bash_and_windows_separators() {
+        let paths: Vec<_> = split_paths(r"C:\me/bin:/d/tools:C:\Windows;D:\x").collect();
+        let expected = [r"C:\me/bin", "D:/tools", r"C:\Windows", r"D:\x"];
+        assert_eq!(paths, expected.map(PathBuf::from));
     }
 
     #[test]
