@@ -1,0 +1,2 @@
+# Bash cannot read CRLF line endings.
+*.remyrc text eol=lf

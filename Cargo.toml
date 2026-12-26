@@ -1,0 +1,15 @@
+[package]
+name = "remy"
+version = "0.1.0"
+edition = "2024"
+description = "A bash shell for Windows"
+
+[dependencies]
+brush-builtins = "0.3"
+brush-core = "0.6"
+brush-interactive = { version = "0.5", features = ["reedline"] }
+tokio = { version = "1", features = ["macros", "process", "rt-multi-thread", "time"] }
+
+[profile.release]
+lto = "thin"
+strip = true
