@@ -67,3 +67,9 @@ git tag v0.2.0 && git push origin master v0.2.0
 ```
 
 GitHub builds the release, and every installed remy updates itself to it.
+
+## License
+
+[MIT](LICENSE). `vendor/brush-core` is by the [brush](https://github.com/reubeno/brush) authors, under
+their own [MIT license](vendor/brush-core/LICENSE). Releases come with the licenses of everything
+else that they contain.

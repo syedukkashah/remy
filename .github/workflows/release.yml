@@ -35,7 +35,8 @@ jobs:
       - name: Pack
         run: |
           mkdir pack
-          cp target/release/remy.exe target/release/remy-window.exe pack/
+          cp target/release/remy.exe target/release/remy-window.exe LICENSE pack/
+          python .github/licenses.py > pack/THIRD-PARTY-LICENSES.txt
           cd pack && 7z a ../remy-windows-x64.zip .
       - uses: actions/upload-artifact@v4
         with:

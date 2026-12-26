@@ -1,5 +1,6 @@
 [package]
 name = "remy-window"
+license = "MIT"
 version.workspace = true
 edition = "2024"
 description = "The terminal window for remy"

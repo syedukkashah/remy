@@ -1,5 +1,6 @@
 [package]
 name = "remy"
+license = "MIT"
 version.workspace = true
 edition = "2024"
 description = "A bash shell for Windows"
