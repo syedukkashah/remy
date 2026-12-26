@@ -1,0 +1,10 @@
+# remy's built-in settings. Put your own in ~/.remyrc, which runs after this.
+
+alias ls='ls --color=auto'
+alias ll='ls -lh'
+alias la='ls -lAh'
+alias grep='grep --color=auto'
+
+HISTSIZE=20000
+HISTFILESIZE=20000
+HISTCONTROL=ignoreboth
