@@ -1,6 +1,8 @@
 //! The window: its tabs, the panes in them, and which of them gets the input.
 
 use std::collections::BTreeMap;
+use std::fmt::Display;
+use std::process::Command as Process;
 use std::sync::Arc;
 
 use alacritty_terminal::event::Event as TermEvent;
@@ -14,6 +16,7 @@ use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
 use winit::window::Window;
 
 use crate::colors::Name;
+use crate::command_palette::{self, CommandPalette, Outcome};
 use crate::keys::{self, Command};
 use crate::pane::Pane;
 use crate::screen::Screen;
@@ -50,6 +53,8 @@ pub struct TabWindow {
     /// Why the last shell didn't start.
     shell_error: Option<String>,
     window: Arc<Window>,
+    /// Gets the keys instead of the panes while it is open.
+    command_palette: Option<CommandPalette>,
     focused: bool,
     modifiers: ModifiersState,
     pointer: Pos2,
@@ -69,6 +74,8 @@ impl TabWindow {
         window.set_ime_allowed(true);
 
         let ctx = egui::Context::default();
+        // It would zoom only the tabs.
+        ctx.options_mut(|options| options.zoom_with_keyboard = false);
         view::add_fallback_fonts(&ctx);
         let settings = Settings::default();
         view::install_fonts(&ctx, &settings.font.family)?;
@@ -96,6 +103,7 @@ impl TabWindow {
             settings_error: None,
             shell_error: None,
             window,
+            command_palette: None,
             focused: true,
             modifiers: ModifiersState::empty(),
             pointer: Pos2::ZERO,
@@ -159,7 +167,12 @@ impl TabWindow {
             .iter()
             .map(|tab| self.panes[&tab.active].title().to_owned())
             .collect();
+        let entries = self.command_palette.as_ref().map(|_| {
+            let panes = tab.splits.place(self.area).panes.len();
+            command_palette::entries(&self.settings, &titles, self.current, panes)
+        });
         let mut action = None;
+        let mut outcome = None;
         let mut dragged = None;
         let mut output = ctx.run_ui(input, |ui| {
             let new_action = tab_bar::show(ui, &titles, self.current, self.reveal_tab, &palette);
@@ -196,6 +209,10 @@ impl TabWindow {
             if let Some(error) = self.settings_error.as_ref().or(self.shell_error.as_ref()) {
                 view::draw_notice(&painter, error, &palette);
             }
+            if let (Some(shown), Some(entries)) = (&mut self.command_palette, &entries) {
+                let new_outcome = shown.show(ui.ctx(), entries, &palette);
+                outcome = outcome.take().or(new_outcome);
+            }
         });
         self.reveal_tab = false;
         self.egui
@@ -224,6 +241,17 @@ impl TabWindow {
             Some(Action::Select(index)) => self.show_tab(index),
             Some(Action::Close(index)) => self.close_tab(index),
             Some(Action::New) => self.new_tab(),
+            None => {}
+        }
+        match outcome {
+            Some(Outcome::Close) => self.toggle_command_palette(),
+            Some(Outcome::Run(command)) => {
+                // These are often repeated until the result looks right.
+                if !matches!(command, Command::Change(_) | Command::Resize(_)) {
+                    self.toggle_command_palette();
+                }
+                self.run(command);
+            }
             None => {}
         }
         Ok(())
@@ -293,11 +321,13 @@ impl TabWindow {
                 .screen
                 .unbend(*position, self.settings.effects.curvature);
         }
-        // Keys go to the shell alone: egui would treat some as its own shortcuts.
-        if !matches!(
-            event,
-            WindowEvent::KeyboardInput { .. } | WindowEvent::Ime(_)
-        ) {
+        // Keys go either to the shell or, through egui, to the command palette.
+        if self.command_palette.is_some()
+            || !matches!(
+                event,
+                WindowEvent::KeyboardInput { .. } | WindowEvent::Ime(_)
+            )
+        {
             let response = self.egui.on_window_event(&self.window, &event);
             // Moving within a pane changes nothing in the tab bar or the dividers.
             let moved_in_pane = match &event {
@@ -305,7 +335,8 @@ impl TabWindow {
                     let from = self.pointer;
                     self.pointer = self.to_points(position.x, position.y);
                     let placement = self.placement();
-                    placement.pane_at(from).is_some()
+                    self.command_palette.is_none()
+                        && placement.pane_at(from).is_some()
                         && placement.pane_at(self.pointer).is_some()
                         && !self.egui.egui_ctx().egui_is_using_pointer()
                 }
@@ -335,7 +366,7 @@ impl TabWindow {
             } if event.state == ElementState::Pressed => {
                 self.on_key(&event);
             }
-            WindowEvent::Ime(Ime::Commit(text)) => {
+            WindowEvent::Ime(Ime::Commit(text)) if self.command_palette.is_none() => {
                 if let Some(pane) = self.active_pane() {
                     pane.type_text(text);
                 }
@@ -350,7 +381,7 @@ impl TabWindow {
                 }
             }
             WindowEvent::MouseInput { state, button, .. } => self.on_click(button, state),
-            WindowEvent::MouseWheel { delta, .. } => {
+            WindowEvent::MouseWheel { delta, .. } if self.command_palette.is_none() => {
                 let (pointer, scale) = (self.pointer, self.window.scale_factor());
                 if let Some(id) = self.placement().pane_at(pointer)
                     && let Some(pane) = self.panes.get_mut(&id)
@@ -377,6 +408,9 @@ impl TabWindow {
             }
             return;
         }
+        if self.command_palette.is_some() {
+            return;
+        }
         let Some(id) = self.placement().pane_at(self.pointer) else {
             return;
         };
@@ -400,7 +434,14 @@ impl TabWindow {
     fn on_key(&mut self, event: &KeyEvent) {
         // With Ctrl+Alt, Windows gives no character for most keys.
         let key = event.key_without_modifiers();
-        if let Some(command) = keys::command(&key, self.modifiers)
+        let command = keys::command(&key, self.modifiers);
+        if self.command_palette.is_some() {
+            if command == Some(Command::Palette) {
+                self.toggle_command_palette();
+            }
+            return;
+        }
+        if let Some(command) = command
             && self.run(command)
         {
             return;
@@ -477,8 +518,37 @@ impl TabWindow {
                 self.reveal_tab = true;
                 self.update_active();
             }
+            Command::Palette => self.toggle_command_palette(),
+            Command::Change(change) => match settings::change(&settings::path(), change) {
+                Ok(()) => self.load_settings(),
+                Err(error) => self.show_settings_error(&error),
+            },
+            Command::OpenSettings => {
+                let path = settings::path();
+                // Windows has no default program for .toml files.
+                let opened = settings::create(&path)
+                    .and_then(|()| Process::new("notepad.exe").arg(&path).spawn());
+                if let Err(error) = opened {
+                    self.show_settings_error(&error);
+                }
+            }
         }
         true
+    }
+
+    fn show_settings_error(&mut self, error: &dyn Display) {
+        self.settings_error = Some(format!("{}: {error}", settings::path().display()));
+        self.window.request_redraw();
+    }
+
+    fn toggle_command_palette(&mut self) {
+        if self.command_palette.take().is_none() {
+            self.command_palette = Some(CommandPalette::default());
+        } else {
+            // Or egui would turn it off in the window, where the panes need it too.
+            self.egui.set_allow_ime(false);
+        }
+        self.update_active();
     }
 
     /// Where the panes of the current tab are.
@@ -496,8 +566,9 @@ impl TabWindow {
     /// Tells the panes and the title bar which pane is active now.
     fn update_active(&mut self) {
         let active = self.tabs.get(self.current).map(|tab| tab.active);
+        let has_input = self.focused && self.command_palette.is_none();
         for (id, pane) in &mut self.panes {
-            pane.set_focused(self.focused && Some(*id) == active);
+            pane.set_focused(has_input && Some(*id) == active);
         }
         if let Some(pane) = active.and_then(|id| self.panes.get(&id)) {
             self.window.set_title(pane.title());

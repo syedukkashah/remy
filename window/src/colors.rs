@@ -43,6 +43,18 @@ pub enum Theme {
 }
 
 impl Theme {
+    pub const ALL: [Self; 4] = [Self::Green, Self::Amber, Self::Ice, Self::Plain];
+
+    /// As in the settings file.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Green => "green",
+            Self::Amber => "amber",
+            Self::Ice => "ice",
+            Self::Plain => "plain",
+        }
+    }
+
     pub fn palette(self) -> Palette {
         // Four rows: normal, bright, then foreground, background, cursor and selection.
         #[rustfmt::skip]

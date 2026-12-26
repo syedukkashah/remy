@@ -1,5 +1,6 @@
 # Settings for the remy window. They apply as soon as you save this file.
 # Remove the # in front of a setting to change it.
+# The command palette (Ctrl+Shift+P) can change the theme, the text size and the effects.
 
 # green, amber, ice or plain.
 #theme = "green"

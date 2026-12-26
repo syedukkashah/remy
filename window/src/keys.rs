@@ -2,10 +2,11 @@
 
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
+use crate::settings::Change;
 use crate::splits::{Axis, Direction};
 
-/// What a shortcut does with the tabs and panes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// What a shortcut or an entry of the command palette does.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Command {
     NewTab,
     /// Also closes the tab if the pane is the only one in it.
@@ -19,6 +20,10 @@ pub enum Command {
     Resize(Direction),
     /// Between remy and PowerShell.
     SwitchShell,
+    /// Opens the command palette, or closes it.
+    Palette,
+    Change(Change),
+    OpenSettings,
 }
 
 /// The shortcuts are those of Windows Terminal, except for Alt+P.
@@ -35,6 +40,7 @@ pub fn command(key: &Key, mods: ModifiersState) -> Option<Command> {
         (true, false, false, Key::Named(NamedKey::Tab)) => Some(Command::NextTab),
         (true, false, true, Key::Named(NamedKey::Tab)) => Some(Command::PreviousTab),
         (true, false, true, Key::Character(c)) => match c.to_ascii_lowercase().as_str() {
+            "p" => Some(Command::Palette),
             "t" => Some(Command::NewTab),
             "w" => Some(Command::ClosePane),
             _ => None,
@@ -55,6 +61,31 @@ pub fn command(key: &Key, mods: ModifiersState) -> Option<Command> {
         (false, true, false, _) => direction.map(Command::Focus),
         _ => None,
     }
+}
+
+/// The shortcut of a command, to show to the user.
+pub fn shortcut(command: Command) -> Option<String> {
+    let arrow = |direction| match direction {
+        Direction::Left => "Left",
+        Direction::Right => "Right",
+        Direction::Up => "Up",
+        Direction::Down => "Down",
+    };
+    let keys = match command {
+        Command::NewTab => "Ctrl+Shift+T",
+        Command::ClosePane => "Ctrl+Shift+W",
+        Command::NextTab => "Ctrl+Tab",
+        Command::PreviousTab => "Ctrl+Shift+Tab",
+        Command::SelectTab(index @ 0..=8) => return Some(format!("Ctrl+Alt+{}", index + 1)),
+        Command::Split(Axis::Horizontal) => "Alt+Shift++",
+        Command::Split(Axis::Vertical) => "Alt+Shift+-",
+        Command::Focus(direction) => return Some(format!("Alt+{}", arrow(direction))),
+        Command::Resize(direction) => return Some(format!("Alt+Shift+{}", arrow(direction))),
+        Command::SwitchShell => "Alt+P",
+        Command::Palette => "Ctrl+Shift+P",
+        Command::SelectTab(_) | Command::Change(_) | Command::OpenSettings => return None,
+    };
+    Some(keys.into())
 }
 
 /// `text` is what the key types. `app_cursor` is the terminal's cursor key mode.
@@ -157,6 +188,7 @@ mod tests {
     const NONE: ModifiersState = ModifiersState::empty();
     const CTRL: ModifiersState = ModifiersState::CONTROL;
     const ALT: ModifiersState = ModifiersState::ALT;
+    const SHIFT: ModifiersState = ModifiersState::SHIFT;
 
     fn typed(text: &str, mods: ModifiersState) -> Option<Vec<u8>> {
         encode(&Key::Character(text.into()), Some(text), mods, false)
@@ -191,8 +223,8 @@ mod tests {
 
     #[test]
     fn shortcuts() {
-        let ctrl_shift = CTRL | ModifiersState::SHIFT;
-        let alt_shift = ALT | ModifiersState::SHIFT;
+        let ctrl_shift = CTRL | SHIFT;
+        let alt_shift = ALT | SHIFT;
         let typed = |c: &str, mods| command(&Key::Character(c.into()), mods);
         assert_eq!(typed("T", ctrl_shift), Some(Command::NewTab));
         assert_eq!(typed("t", CTRL), None);
@@ -208,5 +240,49 @@ mod tests {
         assert_eq!(left(alt_shift), Some(Command::Resize(Direction::Left)));
         assert_eq!(left(CTRL), None);
         assert_eq!(left(NONE), None);
+    }
+
+    #[test]
+    fn shown_shortcuts_work() {
+        let directions = [
+            Direction::Left,
+            Direction::Right,
+            Direction::Up,
+            Direction::Down,
+        ];
+        let mut commands = vec![
+            Command::NewTab,
+            Command::ClosePane,
+            Command::NextTab,
+            Command::PreviousTab,
+            Command::SelectTab(0),
+            Command::SelectTab(8),
+            Command::Split(Axis::Horizontal),
+            Command::Split(Axis::Vertical),
+            Command::SwitchShell,
+            Command::Palette,
+        ];
+        commands.extend(directions.map(Command::Focus));
+        commands.extend(directions.map(Command::Resize));
+        for expected in commands {
+            let shown = shortcut(expected).unwrap();
+            let (mut mods, mut rest) = (NONE, shown.as_str());
+            for (name, modifier) in [("Ctrl+", CTRL), ("Alt+", ALT), ("Shift+", SHIFT)] {
+                if let Some(after) = rest.strip_prefix(name) {
+                    mods |= modifier;
+                    rest = after;
+                }
+            }
+            let key = match rest {
+                "Tab" => Key::Named(NamedKey::Tab),
+                "Left" => Key::Named(NamedKey::ArrowLeft),
+                "Right" => Key::Named(NamedKey::ArrowRight),
+                "Up" => Key::Named(NamedKey::ArrowUp),
+                "Down" => Key::Named(NamedKey::ArrowDown),
+                text => Key::Character(text.into()),
+            };
+            assert_eq!(command(&key, mods), Some(expected), "{shown}");
+        }
+        assert_eq!(shortcut(Command::SelectTab(9)), None);
     }
 }

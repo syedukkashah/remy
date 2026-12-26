@@ -2,12 +2,14 @@
 
 use std::collections::BTreeMap;
 use std::io::{self, ErrorKind, Write};
+use std::ops::RangeInclusive;
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use alacritty_terminal::vte::ansi::Rgb;
 use serde::Deserialize;
+use toml_edit::{DocumentMut, Item, Value};
 use windows_sys::Win32::Foundation::{HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0};
 use windows_sys::Win32::Storage::FileSystem::{
     FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE, FILE_NOTIFY_CHANGE_SIZE,
@@ -18,6 +20,8 @@ use windows_sys::Win32::System::Threading::{INFINITE, WaitForSingleObject};
 use crate::colors::{Name, Palette, Theme};
 
 pub const DEFAULT_FONT: &str = "Cascadia Mono";
+pub const FONT_SIZE_RANGE: RangeInclusive<f32> = 6.0..=72.0;
+pub const EFFECT_RANGE: RangeInclusive<f32> = 0.0..=1.0;
 
 /// Written on the first run. Every setting is commented out, so later defaults still apply.
 const TEMPLATE: &str = include_str!("window.toml");
@@ -25,7 +29,7 @@ const TEMPLATE: &str = include_str!("window.toml");
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
-    theme: Theme,
+    pub theme: Theme,
     colors: BTreeMap<Name, Hex>,
     pub font: Font,
     pub effects: Effects,
@@ -66,6 +70,16 @@ impl Default for Effects {
     }
 }
 
+/// A new value for a setting, from the command palette.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Change {
+    Theme(Theme),
+    FontSize(f32),
+    Glow(f32),
+    Scanlines(f32),
+    Curvature(f32),
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
 #[serde(try_from = "String")]
 struct Hex(Rgb);
@@ -93,13 +107,14 @@ impl Settings {
     fn parse(text: &str) -> Result<Self, String> {
         let settings: Self = toml::from_str(text).map_err(|error| error.to_string())?;
         let effects = &settings.effects;
-        for (name, value, min, max) in [
-            ("font size", settings.font.size, 6.0, 72.0),
-            ("glow", effects.glow, 0.0, 1.0),
-            ("scanlines", effects.scanlines, 0.0, 1.0),
-            ("curvature", effects.curvature, 0.0, 1.0),
+        for (name, value, range) in [
+            ("font size", settings.font.size, FONT_SIZE_RANGE),
+            ("glow", effects.glow, EFFECT_RANGE),
+            ("scanlines", effects.scanlines, EFFECT_RANGE),
+            ("curvature", effects.curvature, EFFECT_RANGE),
         ] {
-            if !(min..=max).contains(&value) {
+            if !range.contains(&value) {
+                let (min, max) = range.into_inner();
                 return Err(format!("{name} must be from {min} to {max}, not {value}"));
             }
         }
@@ -133,6 +148,66 @@ pub fn create(path: &Path) -> io::Result<()> {
         Ok(mut file) => file.write_all(TEMPLATE.as_bytes()),
         Err(error) if error.kind() == ErrorKind::AlreadyExists => Ok(()),
         Err(error) => Err(error),
+    }
+}
+
+/// Changes one setting in the file, and leaves the rest of it as it is.
+pub fn change(path: &Path, change: Change) -> Result<(), String> {
+    let write = || {
+        create(path)?;
+        let text = change.apply(&std::fs::read_to_string(path)?)?;
+        // Not written in place, which would lose the settings if the disk is full.
+        let new = path.with_extension("toml.new");
+        std::fs::write(&new, text)?;
+        std::fs::rename(&new, path)?;
+        Ok(())
+    };
+    write().map_err(|error: crate::Error| error.to_string())
+}
+
+impl Change {
+    fn apply(self, text: &str) -> Result<String, String> {
+        // With a mistake in the file, there is no telling what it should become.
+        Settings::parse(text)?;
+        // Through text, because 0.6 as an f32 is 0.6000000238418579 as an f64.
+        let number = |value: f32| Value::from(value.to_string().parse::<f64>().unwrap_or_default());
+        let (table, key, mut value) = match self {
+            Self::Theme(theme) => (None, "theme", Value::from(theme.name())),
+            Self::FontSize(size) => (Some("font"), "size", number(size)),
+            Self::Glow(glow) => (Some("effects"), "glow", number(glow)),
+            Self::Scanlines(scanlines) => (Some("effects"), "scanlines", number(scanlines)),
+            Self::Curvature(curvature) => (Some("effects"), "curvature", number(curvature)),
+        };
+        let is_set = |document: &DocumentMut| match table {
+            Some(table) => document
+                .get(table)
+                .is_some_and(|table| table.get(key).is_some()),
+            None => document.contains_key(key),
+        };
+        let parse = |text: &str| text.parse::<DocumentMut>();
+        let mut document = parse(text).map_err(|error| error.to_string())?;
+        // The template has a commented-out line for each setting, which is the best place for it.
+        if !is_set(&document)
+            && let Some(line) = text.find(&format!("\n#{key} = "))
+        {
+            let mut text = text.to_owned();
+            text.remove(line + 1);
+            // Unless it has moved to some other table.
+            if let Ok(uncommented) = parse(&text)
+                && is_set(&uncommented)
+            {
+                document = uncommented;
+            }
+        }
+        let item = match table {
+            Some(table) => &mut document.entry(table).or_insert(toml_edit::table())[key],
+            None => &mut document[key],
+        };
+        if let Some(old) = item.as_value() {
+            *value.decor_mut() = old.decor().clone(); // A comment after it, for example.
+        }
+        *item = Item::Value(value);
+        Ok(document.to_string())
     }
 }
 
@@ -223,6 +298,46 @@ mod tests {
             let error = Settings::parse(text).unwrap_err();
             assert!(error.contains(message), "{error}");
         }
+    }
+
+    #[test]
+    fn changes_keep_the_rest_of_the_file() {
+        for theme in Theme::ALL {
+            let text = Change::Theme(theme).apply(TEMPLATE).unwrap();
+            let line = format!("\ntheme = \"{}\"", theme.name());
+            assert_eq!(text, TEMPLATE.replace("\n#theme = \"green\"", &line));
+            assert_eq!(Settings::parse(&text).unwrap().theme, theme);
+        }
+        let changes = [
+            Change::FontSize(16.0),
+            Change::Glow(0.6),
+            Change::Scanlines(0.0),
+            Change::Curvature(1.0),
+        ];
+        // An empty file, the template, and other ways to write the same settings.
+        for text in [
+            "",
+            TEMPLATE,
+            "font.size = 9\neffects = { glow = 0.1 }",
+            "[colors]\n#size = 15\n#glow = 0.5\n",
+        ] {
+            let mut text = text.to_owned();
+            for change in changes {
+                text = change.apply(&text).unwrap();
+            }
+            let settings = Settings::parse(&text).unwrap();
+            let effects = Effects {
+                glow: 0.6,
+                scanlines: 0.0,
+                curvature: 1.0,
+            };
+            assert_eq!((settings.font.size, settings.effects), (16.0, effects));
+        }
+
+        let text = "[effects] # mine\nglow = 0.1 # low\n\n# end\n";
+        let changed = Change::Glow(0.6).apply(text).unwrap();
+        assert_eq!(changed, text.replace("0.1", "0.6"));
+        assert!(Change::Glow(0.6).apply("theme = \"red\"").is_err());
     }
 
     #[test]

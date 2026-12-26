@@ -3,6 +3,7 @@
 #![windows_subsystem = "windows"]
 
 mod colors;
+mod command_palette;
 mod keys;
 mod pane;
 mod screen;

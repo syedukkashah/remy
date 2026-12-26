@@ -13,6 +13,7 @@ fontdb = "0.24"
 pollster = "0.4"
 serde = { version = "1", features = ["derive"] }
 toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
+toml_edit = "0.25"
 winit = "0.30"
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
