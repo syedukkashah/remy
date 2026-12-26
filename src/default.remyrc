@@ -8,3 +8,5 @@ alias grep='grep --color=auto'
 HISTSIZE=20000
 HISTFILESIZE=20000
 HISTCONTROL=ignoreboth
+
+bind -x '"\C-r": __remy_history'
