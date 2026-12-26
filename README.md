@@ -25,7 +25,12 @@ Needs [Rust](https://rustup.rs) with the MSVC build tools. In PowerShell:
 .\install.ps1
 ```
 
-To open remy by default, choose it in Windows Terminal under Settings > Startup > Default profile.
+This adds remy to the Start menu, in its own window, and to Windows Terminal. Run it again to update.
+
+The window has tabs, split panes and retro looks. `Ctrl+Shift+P` lists everything it can do. Its
+settings are in `~/.remy/window.toml`.
+
+To open remy by default in Windows Terminal, choose it under Settings > Startup > Default profile.
 
 Put your own aliases and settings in `~/.remyrc`.
 
