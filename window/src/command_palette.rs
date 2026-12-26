@@ -1,15 +1,22 @@
 //! The command palette: a list of what the window can do, searched by typing.
 
+use std::ops::RangeInclusive;
+
 use egui::text::{LayoutJob, TextFormat, TextWrapping};
 use egui::{
-    Align, Align2, Color32, Context, FontId, Frame, Id, Key, Modal, Modifiers, Pos2, Response,
-    RichText, ScrollArea, Sense, Stroke, TextEdit, Ui, Vec2,
+    Align, Align2, Color32, Context, Frame, Id, Key, Modal, Modifiers, Pos2, Response, RichText,
+    ScrollArea, Sense, Shape, Stroke, TextEdit, Ui, Vec2,
 };
 
-use crate::colors::{Name, Palette, Theme};
+use crate::chrome::Chrome;
+use crate::colors::{Name, Theme};
 use crate::keys::{self, Command};
-use crate::settings::{Change, EFFECT_RANGE, FONT_SIZE_RANGE, Settings};
+use crate::settings::{
+    Buttons, Change, CursorStyle, FONT_SIZE_RANGE, Fit, GAP_RANGE, LETTER_SPACING_RANGE,
+    LINE_HEIGHT_RANGE, Material, PADDING_RANGE, PART_RANGE, Settings, Side, Style, Tabs, TitleBar,
+};
 use crate::splits::{Axis, Direction};
+use crate::wallpaper;
 
 const FONT_SIZE: f32 = 14.0;
 const PADDING: f32 = 10.0;
@@ -39,11 +46,13 @@ pub struct CommandPalette {
 }
 
 /// What can be done now. `titles` are those of the tabs, and `panes` counts the current tab's.
+/// `fonts` are the ones to choose from.
 pub fn entries(
     settings: &Settings,
     titles: &[String],
     current_tab: usize,
     panes: usize,
+    fonts: &[String],
 ) -> Vec<Entry> {
     let mut commands = vec![
         (
@@ -89,46 +98,214 @@ pub fn entries(
         .into_iter()
         .map(|(label, command)| Entry {
             label,
-            detail: keys::shortcut(command).unwrap_or_default(),
+            detail: keys::shortcut(&command).unwrap_or_default(),
             command,
         })
         .collect();
 
-    for theme in Theme::ALL {
-        let is_current = theme == settings.theme;
+    add_looks(&mut entries);
+    let mut choose = |label: String, change: Change, is_current: bool| {
         entries.push(Entry {
-            label: format!("Theme: {}", theme.name()),
+            label,
             detail: if is_current { "on" } else { "" }.into(),
-            command: Command::Change(Change::Theme(theme)),
+            command: Command::Change(change),
         });
+    };
+    for theme in Theme::ALL {
+        let change = Change::text("", "theme", theme.name());
+        let label = format!("Theme: {}", theme.name());
+        choose(label, change, theme == settings.theme);
     }
-    let effects = settings.effects;
-    type NewChange = fn(f32) -> Change;
-    let effect_changes: [(_, _, NewChange); 3] = [
-        ("glow", effects.glow, Change::Glow),
-        ("scanlines", effects.scanlines, Change::Scanlines),
-        ("curvature", effects.curvature, Change::Curvature),
-    ];
-    for (name, value, change) in effect_changes {
-        for (word, step) in [("More", 1.0), ("Less", -1.0)] {
-            // Rounded, so the steps don't add up to values like 0.70000005.
-            let new = ((value * 10.0).round() + step) / 10.0;
-            let new = new.clamp(*EFFECT_RANGE.start(), *EFFECT_RANGE.end());
-            entries.push(Entry {
-                label: format!("{word} {name}"),
-                detail: format!("{:.0}%", value * 100.0),
-                command: Command::Change(change(new)),
-            });
+    let window = &settings.window;
+    for style in Style::ALL {
+        let change = Change::text("window", "style", style.name());
+        let label = format!("Style: {}", style.name());
+        choose(label, change, *style == window.style);
+    }
+    for tabs in Tabs::ALL {
+        let change = Change::text("window", "tabs", tabs.name());
+        let label = format!("Tabs: {}", tabs.name());
+        choose(label, change, *tabs == window.tabs);
+    }
+    for title_bar in TitleBar::ALL {
+        let change = Change::text("window", "title_bar", title_bar.name());
+        let label = format!("Title bar: {}", title_bar.name());
+        choose(label, change, *title_bar == window.title_bar);
+    }
+    if window.title_bar == TitleBar::Merged {
+        for buttons in Buttons::ALL {
+            let change = Change::text("window", "buttons", buttons.name());
+            let label = format!("Window buttons: {}", buttons.name());
+            choose(label, change, *buttons == window.buttons);
+        }
+        for side in Side::ALL {
+            let change = Change::text("window", "buttons_side", side.name());
+            let label = format!("Window buttons on the {}", side.name());
+            choose(label, change, *side == window.buttons_side);
         }
     }
-    let size = settings.font.size;
-    for (word, step) in [("Larger", 1.0), ("Smaller", -1.0)] {
-        let new = (size + step).clamp(*FONT_SIZE_RANGE.start(), *FONT_SIZE_RANGE.end());
-        entries.push(Entry {
-            label: format!("{word} text"),
-            detail: size.to_string(),
-            command: Command::Change(Change::FontSize(new)),
-        });
+    for shape in CursorStyle::ALL {
+        let change = Change::text("cursor", "shape", shape.name());
+        let label = format!("Cursor: {}", shape.name());
+        choose(label, change, *shape == settings.cursor.shape);
+    }
+    for material in Material::ALL {
+        let change = Change::text("glass", "material", material.name());
+        let label = format!("Glass: {}", material.name());
+        choose(label, change, *material == settings.glass.material);
+    }
+    let background = &settings.background;
+    let own_pictures = wallpaper::list();
+    for (label, image) in [("none", ""), ("desktop", wallpaper::DESKTOP)]
+        .into_iter()
+        .chain(own_pictures.iter().map(|name| (&**name, &**name)))
+    {
+        let change = Change::text("background", "image", image);
+        let label = format!("Wallpaper: {label}");
+        choose(label, change, image == background.image);
+    }
+    if !background.image.is_empty() {
+        for fit in Fit::ALL {
+            let change = Change::text("background", "fit", fit.name());
+            let label = format!("Wallpaper fit: {}", fit.name());
+            choose(label, change, *fit == background.fit);
+        }
+    }
+    for font in fonts {
+        let change = Change::text("font", "family", font);
+        choose(
+            format!("Font: {font}"),
+            change,
+            *font == settings.font.family,
+        );
+    }
+    entries.push(Entry {
+        label: "Wallpaper: choose a picture...".into(),
+        detail: String::new(),
+        command: Command::ChooseWallpaper,
+    });
+
+    let percent = |value: f32| format!("{:.0}%", value * 100.0);
+    let plain = |value: f32| value.to_string();
+    let effects = settings.effects;
+    let font = &settings.font;
+    type Step = (
+        [&'static str; 2],
+        (&'static str, &'static str),
+        f32,
+        f32,
+        RangeInclusive<f32>,
+        fn(f32) -> String,
+    );
+    let steps: [Step; 12] = [
+        (
+            ["More glow", "Less glow"],
+            ("effects", "glow"),
+            effects.glow,
+            0.1,
+            PART_RANGE,
+            percent,
+        ),
+        (
+            ["More scanlines", "Less scanlines"],
+            ("effects", "scanlines"),
+            effects.scanlines,
+            0.1,
+            PART_RANGE,
+            percent,
+        ),
+        (
+            ["More curvature", "Less curvature"],
+            ("effects", "curvature"),
+            effects.curvature,
+            0.1,
+            PART_RANGE,
+            percent,
+        ),
+        (
+            ["Wallpaper: show more", "Wallpaper: show less"],
+            ("background", "opacity"),
+            background.opacity,
+            0.1,
+            PART_RANGE,
+            percent,
+        ),
+        (
+            ["Wallpaper: more blur", "Wallpaper: less blur"],
+            ("background", "blur"),
+            background.blur,
+            0.1,
+            PART_RANGE,
+            percent,
+        ),
+        (
+            ["Glass: more solid", "Glass: more see-through"],
+            ("glass", "opacity"),
+            settings.glass.opacity,
+            0.1,
+            PART_RANGE,
+            percent,
+        ),
+        (
+            ["Larger text", "Smaller text"],
+            ("font", "size"),
+            font.size,
+            1.0,
+            FONT_SIZE_RANGE,
+            plain,
+        ),
+        (
+            ["More line height", "Less line height"],
+            ("font", "line_height"),
+            font.line_height,
+            0.1,
+            LINE_HEIGHT_RANGE,
+            percent,
+        ),
+        (
+            ["More letter spacing", "Less letter spacing"],
+            ("font", "letter_spacing"),
+            font.letter_spacing,
+            0.5,
+            LETTER_SPACING_RANGE,
+            plain,
+        ),
+        (
+            ["Title bar: more solid", "Title bar: more see-through"],
+            ("window", "title_bar_opacity"),
+            window.title_bar_opacity,
+            0.1,
+            PART_RANGE,
+            percent,
+        ),
+        (
+            ["More padding", "Less padding"],
+            ("window", "padding"),
+            window.padding,
+            4.0,
+            PADDING_RANGE,
+            plain,
+        ),
+        (
+            ["More space between panes", "Less space between panes"],
+            ("window", "gap"),
+            window.gap,
+            2.0,
+            GAP_RANGE,
+            plain,
+        ),
+    ];
+    for (labels, (table, key), value, step, range, show) in steps {
+        for (label, direction) in labels.into_iter().zip([1.0, -1.0]) {
+            // Rounded, so the steps don't add up to values like 0.70000005.
+            let new = ((value + direction * step) * 100.0).round() / 100.0;
+            let new = new.clamp(*range.start(), *range.end());
+            entries.push(Entry {
+                label: label.into(),
+                detail: show(value),
+                command: Command::Change(Change::number(table, key, new)),
+            });
+        }
     }
     entries.push(Entry {
         label: "Open the settings file".into(),
@@ -136,6 +313,69 @@ pub fn entries(
         command: Command::OpenSettings,
     });
     entries
+}
+
+/// Several settings at once, for a different look in one go.
+fn add_looks(entries: &mut Vec<Entry>) {
+    let look = |style: &str, theme: Theme, material: Material, image: &str| {
+        let title_bar = if style == "retro" {
+            TitleBar::System
+        } else {
+            TitleBar::Merged
+        };
+        Change::text("window", "style", style)
+            .and(Change::text("window", "title_bar", title_bar.name()))
+            .and(Change::text("", "theme", theme.name()))
+            .and(Change::text("glass", "material", material.name()))
+            .and(Change::text("background", "image", image))
+    };
+    let effects = |glow, scanlines| {
+        Change::number("effects", "glow", glow)
+            .and(Change::number("effects", "scanlines", scanlines))
+            .and(Change::number("effects", "curvature", 0.0))
+    };
+    let picture = |opacity, blur| {
+        Change::number("background", "opacity", opacity).and(Change::number(
+            "background",
+            "blur",
+            blur,
+        ))
+    };
+    let desktop = wallpaper::DESKTOP;
+    let looks = [
+        (
+            "Look: modern",
+            look("modern", Theme::Midnight, Material::None, "").and(effects(0.0, 0.0)),
+        ),
+        (
+            "Look: glass",
+            look("modern", Theme::Midnight, Material::Acrylic, "")
+                .and(Change::number("glass", "opacity", 0.6))
+                .and(effects(0.0, 0.0)),
+        ),
+        (
+            "Look: floating",
+            look("modern", Theme::Ember, Material::None, desktop)
+                .and(picture(0.2, 0.0))
+                .and(Change::number("window", "gap", 12.0))
+                .and(effects(0.0, 0.0)),
+        ),
+        (
+            "Look: neon",
+            look("modern", Theme::Moss, Material::None, desktop)
+                .and(picture(0.35, 0.6))
+                .and(effects(0.6, 0.0)),
+        ),
+        (
+            "Look: retro",
+            look("retro", Theme::Green, Material::None, "").and(effects(0.5, 0.3)),
+        ),
+    ];
+    entries.extend(looks.map(|(label, change)| Entry {
+        label: label.into(),
+        detail: String::new(),
+        command: Command::Change(change),
+    }));
 }
 
 /// Whether the label has every word of the query, in any order.
@@ -146,27 +386,32 @@ fn matches(label: &str, query: &str) -> bool {
 }
 
 impl CommandPalette {
-    pub fn show(&mut self, ctx: &Context, entries: &[Entry], palette: &Palette) -> Option<Outcome> {
+    pub fn show(&mut self, ctx: &Context, entries: &[Entry], chrome: &Chrome) -> Option<Outcome> {
         let id = Id::unique("command palette");
         let area = Modal::default_area(id)
             .anchor(Align2::CENTER_TOP, Vec2::new(0.0, TOP))
             .fade_in(false);
-        let frame = Frame::NONE
-            .fill(palette.get(Name::Background))
-            .stroke(Stroke::new(1.0, palette.get(Name::Foreground)))
-            .inner_margin(PADDING);
+        let frame = Frame::NONE.inner_margin(PADDING);
         let modal = Modal::new(id)
             .area(area)
             .frame(frame)
             .backdrop_color(Color32::TRANSPARENT)
-            .show(ctx, |ui| self.contents(ui, entries, palette));
+            .show(ctx, |ui| {
+                // Under the contents, but its size comes from them.
+                let popup = ui.painter().add(Shape::Noop);
+                let command = self.contents(ui, entries, chrome);
+                let area = ui.min_rect().expand(PADDING);
+                let shape = chrome.popup(area, ui.ctx().content_rect());
+                ui.painter().set(popup, shape);
+                command
+            });
         if modal.should_close() {
             return Some(Outcome::Close);
         }
         modal.inner.map(Outcome::Run)
     }
 
-    fn contents(&mut self, ui: &mut Ui, entries: &[Entry], palette: &Palette) -> Option<Command> {
+    fn contents(&mut self, ui: &mut Ui, entries: &[Entry], chrome: &Chrome) -> Option<Command> {
         let window = ui.ctx().content_rect().size();
         ui.set_width((window.x - 4.0 * PADDING).clamp(0.0, MAX_WIDTH));
         ui.spacing_mut().item_spacing = Vec2::ZERO;
@@ -178,7 +423,7 @@ impl CommandPalette {
                 input.count_and_consume_key(Modifiers::NONE, Key::ArrowDown),
             )
         });
-        let edited = self.search_field(ui, palette).changed();
+        let edited = self.search_field(ui, chrome).changed();
         if edited {
             self.selected = 0;
         }
@@ -190,8 +435,8 @@ impl CommandPalette {
             .collect();
         if found.is_empty() {
             let text = RichText::new("No command matches")
-                .font(FontId::monospace(FONT_SIZE))
-                .color(palette.get(Name::BrightBlack));
+                .font(chrome.font(FONT_SIZE))
+                .color(chrome.quiet());
             ui.label(text);
             return None;
         }
@@ -206,10 +451,10 @@ impl CommandPalette {
 
         // Read after the text field, so it applies to what was typed just before it.
         let enter = ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Enter));
-        let mut command = enter.then(|| found[self.selected].command);
+        let mut command = enter.then(|| found[self.selected].command.clone());
 
         let used = TOP + 5.0 * PADDING + FONT_SIZE;
-        let height = (window.y - used).clamp(ROW_HEIGHT, MAX_ROWS * ROW_HEIGHT);
+        let height = (window.y - used).clamp(row_height(chrome), MAX_ROWS * row_height(chrome));
         // Without a minimum, the list would stay as short as it was for an earlier query.
         let scroll = ScrollArea::vertical()
             .max_height(height)
@@ -217,20 +462,21 @@ impl CommandPalette {
         scroll.auto_shrink([false, true]).show(ui, |ui| {
             for (index, entry) in found.iter().enumerate() {
                 let is_selected = index == self.selected;
-                let response = row(ui, entry, is_selected, palette);
+                let response = row(ui, entry, is_selected, chrome);
                 if is_selected && reveal {
                     ui.scroll_to_rect(response.rect, None);
                 }
                 if response.clicked() {
                     self.selected = index;
-                    command = Some(entry.command);
+                    command = Some(entry.command.clone());
                 }
             }
         });
         command
     }
 
-    fn search_field(&mut self, ui: &mut Ui, palette: &Palette) -> Response {
+    fn search_field(&mut self, ui: &mut Ui, chrome: &Chrome) -> Response {
+        let palette = &chrome.palette;
         let fg = palette.get(Name::Foreground);
         let visuals = ui.visuals_mut();
         visuals.text_cursor.stroke = Stroke::new(2.0, fg);
@@ -238,10 +484,10 @@ impl CommandPalette {
         visuals.text_cursor.blink = false;
         visuals.selection.bg_fill = palette.get(Name::Selection);
         visuals.selection.stroke.color = fg;
-        let font = FontId::monospace(FONT_SIZE);
+        let font = chrome.font(FONT_SIZE);
         let hint = RichText::new("Type a command")
             .font(font.clone())
-            .color(palette.get(Name::BrightBlack));
+            .color(chrome.quiet());
         let field = TextEdit::singleline(&mut self.query)
             .font(font)
             .text_color(fg)
@@ -256,37 +502,54 @@ impl CommandPalette {
     }
 }
 
-fn row(ui: &mut Ui, entry: &Entry, is_selected: bool, palette: &Palette) -> Response {
-    let size = Vec2::new(ui.available_width(), ROW_HEIGHT);
+fn row_height(chrome: &Chrome) -> f32 {
+    if chrome.modern { 30.0 } else { ROW_HEIGHT }
+}
+
+fn row(ui: &mut Ui, entry: &Entry, is_selected: bool, chrome: &Chrome) -> Response {
+    let palette = &chrome.palette;
+    let size = Vec2::new(ui.available_width(), row_height(chrome));
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-    // The selected row is in reverse video, like the current tab.
-    let (fg, detail_fg, bg) = if is_selected {
-        let fg = Name::Background;
-        (fg, fg, Some(Name::Foreground))
-    } else {
-        let bg = response.hovered().then_some(Name::Selection);
-        (Name::Foreground, Name::White, bg)
+    let color = |name| palette.get(name);
+    let (fg, detail_fg, bg) = match (chrome.modern, is_selected) {
+        (true, true) => {
+            let bg = color(Name::Accent).gamma_multiply(0.24);
+            (color(Name::Foreground), chrome.quiet(), Some(bg))
+        }
+        (true, false) => {
+            let bg = response.hovered().then(|| palette.tint(0.07));
+            (color(Name::Foreground), chrome.quiet(), bg)
+        }
+        // Reverse video, like the current tab.
+        (false, true) => {
+            let fg = color(Name::Background);
+            (fg, fg, Some(color(Name::Foreground)))
+        }
+        (false, false) => {
+            let bg = response.hovered().then(|| color(Name::Selection));
+            (color(Name::Foreground), color(Name::White), bg)
+        }
     };
     let painter = ui.painter();
     if let Some(bg) = bg {
-        painter.rect_filled(rect, 0.0, palette.get(bg));
+        painter.rect_filled(rect, chrome.rounding * 0.7, bg);
     }
-    let font = FontId::monospace(FONT_SIZE);
+    let font = chrome.font(FONT_SIZE);
     let detail_area = painter.text(
         rect.right_center() - Vec2::new(PADDING, 0.0),
         Align2::RIGHT_CENTER,
         &entry.detail,
         font.clone(),
-        palette.get(detail_fg),
+        detail_fg,
     );
-    let format = TextFormat::simple(font, palette.get(fg));
+    let format = TextFormat::simple(font, fg);
     let mut job = LayoutJob::single_section(entry.label.clone(), format);
     let left = rect.min.x + PADDING;
     job.wrap = TextWrapping::truncate_at_width((detail_area.min.x - PADDING - left).max(0.0));
     let galley = painter.layout_job(job);
     let area = Align2([Align::Min, Align::Center])
         .anchor_size(Pos2::new(left, rect.center().y), galley.size());
-    painter.galley(area.min, galley, palette.get(fg));
+    painter.galley(area.min, galley, fg);
     response
 }
 
@@ -296,7 +559,13 @@ mod tests {
     use egui::{Event, RawInput, Rect};
 
     fn all() -> Vec<Entry> {
-        entries(&Settings::default(), &["one".into(), "two".into()], 0, 2)
+        entries(
+            &Settings::default(),
+            &["one".into(), "two".into()],
+            0,
+            2,
+            &[],
+        )
     }
 
     fn key(key: Key) -> Event {
@@ -317,7 +586,7 @@ mod tests {
         };
         let mut outcome = None;
         let mut output = ctx.run_ui(input, |ui| {
-            let new = shown.show(ui.ctx(), &all(), &Theme::default().palette());
+            let new = shown.show(ui.ctx(), &all(), &Chrome::new(&Settings::default(), None));
             outcome = outcome.take().or(new);
         });
         output.textures_delta.clear(); // Nothing is painted here.
@@ -349,14 +618,14 @@ mod tests {
             key(Key::ArrowDown),
             key(Key::Enter),
         ];
-        let amber = Command::Change(Change::Theme(Theme::Amber));
+        let amber = Command::Change(Change::text("", "theme", "amber"));
         assert_eq!(command(frame(&ctx, &mut shown, events)), Some(amber));
         assert_eq!(shown.query, "theme");
 
         // Up from the first entry goes to the last.
         let events = vec![key(Key::ArrowUp), key(Key::ArrowUp), key(Key::Enter)];
-        let plain = Command::Change(Change::Theme(Theme::Plain));
-        assert_eq!(command(frame(&ctx, &mut shown, events)), Some(plain));
+        let last = Command::Change(Change::text("", "theme", "ember"));
+        assert_eq!(command(frame(&ctx, &mut shown, events)), Some(last));
 
         let events = vec![Event::Text("zzz".into()), key(Key::Enter)];
         assert!(frame(&ctx, &mut shown, events).is_none());
@@ -393,15 +662,18 @@ mod tests {
         settings.effects.glow = 0.7;
         settings.effects.curvature = 0.0;
         settings.font.size = 72.0;
-        let entries = entries(&settings, &["one".into()], 0, 1);
+        let entries = entries(&settings, &["one".into()], 0, 1, &[]);
         let change = |label| {
             let entry = entries.iter().find(|entry| entry.label == label);
-            entry.unwrap().command
+            entry.unwrap().command.clone()
         };
-        assert_eq!(change("More glow"), Command::Change(Change::Glow(0.8)));
-        let flat = Command::Change(Change::Curvature(0.0));
+        assert_eq!(
+            change("More glow"),
+            Command::Change(Change::number("effects", "glow", 0.8))
+        );
+        let flat = Command::Change(Change::number("effects", "curvature", 0.0));
         assert_eq!(change("Less curvature"), flat);
-        let size = Command::Change(Change::FontSize(72.0));
+        let size = Command::Change(Change::number("font", "size", 72.0));
         assert_eq!(change("Larger text"), size);
     }
 }

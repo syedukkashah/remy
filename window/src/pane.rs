@@ -12,8 +12,10 @@ use egui::{Pos2, Rect};
 use winit::event::{KeyEvent, MouseScrollDelta};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
+use crate::chrome::Chrome;
 use crate::colors::Palette;
 use crate::session::{Session, Size};
+use crate::settings::Settings;
 use crate::shell::{Kind, Shell};
 use crate::view::{self, Layout};
 use crate::{Error, keys};
@@ -148,15 +150,22 @@ impl Pane {
         self.show_remaining()
     }
 
-    pub fn draw(&mut self, painter: &egui::Painter, area: Rect, palette: &Palette, font_size: f32) {
-        let layout = Layout::new(painter.ctx(), area, font_size);
+    pub fn draw(
+        &mut self,
+        painter: &egui::Painter,
+        area: Rect,
+        settings: &Settings,
+        chrome: &Chrome,
+    ) {
+        let layout = Layout::new(painter.ctx(), area, settings);
         self.layout = Some(layout);
         let focused = self.focused;
         if let Some(Shell { session, .. }) = self.slot(self.shown) {
             session.resize(layout.size);
+            session.set_cursor(settings.cursor.shape);
             let painter = painter.with_clip_rect(area);
             let term = session.term.lock();
-            view::draw(&painter, &layout, &term, palette, focused);
+            view::draw(&painter, &layout, &term, chrome, focused);
         }
     }
 

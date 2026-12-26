@@ -2,6 +2,7 @@
 
 #![windows_subsystem = "windows"]
 
+mod chrome;
 mod colors;
 mod command_palette;
 mod keys;
@@ -12,7 +13,9 @@ mod settings;
 mod shell;
 mod splits;
 mod tab_bar;
+mod title_bar;
 mod view;
+mod wallpaper;
 mod window;
 
 use alacritty_terminal::event::Event as TermEvent;
@@ -21,8 +24,10 @@ use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::window::WindowId;
 
+use settings::{Background, Change};
 use shell::Kind;
 use splits::PaneId;
+use wallpaper::Picture;
 use window::TabWindow;
 
 type Error = Box<dyn std::error::Error>;
@@ -89,6 +94,13 @@ fn remy_path() -> String {
 enum UserEvent {
     Term(PaneId, Kind, TermEvent),
     SettingsChanged,
+    /// The picture for these settings, or why there is none.
+    Wallpaper(Background, Result<Picture, String>),
+    /// The names of the fonts to choose from.
+    Fonts(Vec<String>),
+    ChangeSettings(Change),
+    /// The user pressed the close button that remy draws.
+    Exit,
 }
 
 struct App {
@@ -123,6 +135,10 @@ impl ApplicationHandler<UserEvent> for App {
         match event {
             UserEvent::Term(pane, kind, event) => window.on_term_event(pane, kind, event),
             UserEvent::SettingsChanged => window.load_settings(),
+            UserEvent::Wallpaper(background, result) => window.on_wallpaper(&background, result),
+            UserEvent::Fonts(fonts) => window.on_fonts(fonts),
+            UserEvent::Exit => event_loop.exit(),
+            UserEvent::ChangeSettings(change) => window.change_settings(&change),
         }
         if window.is_empty() {
             event_loop.exit();

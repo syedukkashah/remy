@@ -7,23 +7,29 @@ use std::sync::Arc;
 
 use alacritty_terminal::event::Event as TermEvent;
 use alacritty_terminal::grid::Scroll;
-use egui::{CursorIcon, Pos2, Rect, Sense, Stroke, StrokeKind, ViewportId};
-use winit::dpi::LogicalSize;
+use egui::{CursorIcon, Pos2, Rect, Sense, ViewportId};
+use winit::dpi::{LogicalPosition, LogicalSize};
 use winit::event::{ElementState, Ime, KeyEvent, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoopProxy};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
-use winit::window::Window;
+use winit::platform::windows::{
+    BackdropType, Color, IconExtWindows, WindowAttributesExtWindows, WindowExtWindows,
+};
+use winit::window::{Icon, ResizeDirection, Theme, Window};
 
+use crate::chrome::Chrome;
 use crate::colors::Name;
 use crate::command_palette::{self, CommandPalette, Outcome};
 use crate::keys::{self, Command};
 use crate::pane::Pane;
-use crate::screen::Screen;
-use crate::settings::{self, Settings};
+use crate::screen::{Look, Screen};
+use crate::settings::{self, Background, Change, Material, Settings, Style, Tabs, TitleBar};
 use crate::shell::Kind;
 use crate::splits::{self, Axis, PaneId, Placement, Splits};
-use crate::tab_bar::{self, Action};
+use crate::tab_bar::{Action, TabBar};
+use crate::title_bar;
+use crate::wallpaper::{self, Picture};
 use crate::{Error, TITLE, UserEvent, view};
 
 struct Tab {
@@ -50,6 +56,10 @@ pub struct TabWindow {
     settings: Settings,
     /// Why the settings file can't be used. The last good settings stay.
     settings_error: Option<String>,
+    /// Why the last picture can't be shown.
+    wallpaper_error: Option<String>,
+    /// To choose from in the command palette. None until it was opened.
+    fonts: Option<Vec<String>>,
     /// Why the last shell didn't start.
     shell_error: Option<String>,
     window: Arc<Window>,
@@ -58,6 +68,8 @@ pub struct TabWindow {
     focused: bool,
     modifiers: ModifiersState,
     pointer: Pos2,
+    /// The edge that the pointer can drag to resize the window.
+    edge: Option<ResizeDirection>,
 }
 
 impl TabWindow {
@@ -69,7 +81,13 @@ impl TabWindow {
         let attributes = Window::default_attributes()
             .with_title(TITLE)
             .with_inner_size(LogicalSize::new(960.0, 600.0))
-            .with_visible(false);
+            .with_visible(false)
+            // For when the settings turn the title bar of Windows off.
+            .with_undecorated_shadow(true)
+            .with_window_icon(Icon::from_resource(1, None).ok())
+            // Together with the swapchain, this lets the desktop show through.
+            .with_transparent(true)
+            .with_no_redirection_bitmap(true);
         let window = Arc::new(event_loop.create_window(attributes)?);
         window.set_ime_allowed(true);
 
@@ -78,7 +96,7 @@ impl TabWindow {
         ctx.options_mut(|options| options.zoom_with_keyboard = false);
         view::add_fallback_fonts(&ctx);
         let settings = Settings::default();
-        view::install_fonts(&ctx, &settings.font.family)?;
+        view::install_fonts(&ctx, &settings)?;
         let screen = Screen::new(event_loop, window.clone())?;
         let egui = egui_winit::State::new(
             ctx,
@@ -101,12 +119,15 @@ impl TabWindow {
             egui,
             settings,
             settings_error: None,
+            wallpaper_error: None,
+            fonts: None,
             shell_error: None,
             window,
             command_palette: None,
             focused: true,
             modifiers: ModifiersState::empty(),
             pointer: Pos2::ZERO,
+            edge: None,
         };
         this.watch_settings();
         this.load_settings();
@@ -136,14 +157,21 @@ impl TabWindow {
     pub fn load_settings(&mut self) {
         let path = settings::path();
         let result = Settings::load(&path).and_then(|settings| {
-            if settings.font.family != self.settings.font.family {
-                view::install_fonts(self.egui.egui_ctx(), &settings.font.family)?;
+            let fonts = |settings: &Settings| {
+                let (font, window) = (settings.font.clone(), settings.window.clone());
+                let weights = [font.weight, font.bold_weight];
+                (font.family, weights, window.style, window.font)
+            };
+            if fonts(&settings) != fonts(&self.settings) {
+                view::install_fonts(self.egui.egui_ctx(), &settings)?;
             }
             Ok(settings)
         });
         self.settings_error = match result {
             Ok(settings) => {
-                self.settings = settings;
+                let old = std::mem::replace(&mut self.settings, settings);
+                self.load_wallpaper(&old.background);
+                self.style_window();
                 None
             }
             Err(error) => Some(format!("{}: {error}", path.display())),
@@ -151,17 +179,81 @@ impl TabWindow {
         self.window.request_redraw();
     }
 
+    /// Reads the picture on another thread, because that can take a moment.
+    fn load_wallpaper(&mut self, old: &Background) {
+        let new = &self.settings.background;
+        if (&new.image, new.blur) == (&old.image, old.blur) {
+            return;
+        }
+        if new.image.is_empty() {
+            self.wallpaper_error = None;
+            self.screen.set_wallpaper(None);
+            return;
+        }
+        let (background, proxy) = (new.clone(), self.proxy.clone());
+        std::thread::spawn(move || {
+            let result = wallpaper::load(&background.image, background.blur);
+            let _ = proxy.send_event(UserEvent::Wallpaper(background, result));
+        });
+    }
+
+    pub fn on_wallpaper(&mut self, background: &Background, result: Result<Picture, String>) {
+        let wanted = &self.settings.background;
+        if (&wanted.image, wanted.blur) != (&background.image, background.blur) {
+            return; // The settings have changed again since.
+        }
+        self.screen.set_wallpaper(result.as_ref().ok());
+        self.wallpaper_error = result.err();
+        self.window.request_redraw();
+    }
+
+    pub fn on_fonts(&mut self, fonts: Vec<String>) {
+        self.fonts = Some(fonts);
+        self.window.request_redraw();
+    }
+
+    /// Makes the parts that Windows draws match.
+    fn style_window(&self) {
+        let palette = self.settings.palette();
+        let is_modern = self.settings.window.style == Style::Modern;
+        let material = self.settings.glass.material;
+        self.window.set_system_backdrop(match material {
+            Material::None | Material::Clear => BackdropType::None,
+            Material::Acrylic => BackdropType::TransientWindow,
+            Material::Mica => BackdropType::MainWindow,
+        });
+        self.window
+            .set_theme((is_modern || material != Material::None).then_some(Theme::Dark));
+        let has_system_bar = self.settings.window.title_bar == TitleBar::System;
+        if self.window.is_decorated() != has_system_bar {
+            self.window.set_decorations(has_system_bar);
+        }
+        let color = |name| {
+            let color = palette.get(name);
+            Color::from_rgb(color.r(), color.g(), color.b())
+        };
+        let is_colored = is_modern && material == Material::None;
+        let (title, text) = if is_colored || self.settings.has_title_bar_color() {
+            (color(Name::TitleBar), color(Name::Foreground))
+        } else {
+            (Color::SYSTEM_DEFAULT, Color::SYSTEM_DEFAULT)
+        };
+        self.window.set_title_background_color(Some(title));
+        self.window.set_title_text_color(text);
+    }
+
     pub fn redraw(&mut self) -> Result<(), Error> {
         let pixels = self.window.inner_size();
         let Some(tab) = self.tabs.get(self.current) else {
             return Ok(());
         };
-        if pixels.width == 0 || pixels.height == 0 {
-            return Ok(()); // Minimized.
+        if self.is_minimized() {
+            return Ok(());
         }
         let input = self.egui.take_egui_input(&self.window);
         let ctx = self.egui.egui_ctx().clone();
-        let palette = self.settings.palette();
+        let chrome = Chrome::new(&self.settings, Some(self.screen.frost()));
+        let palette = &chrome.palette;
         let titles: Vec<String> = self
             .tabs
             .iter()
@@ -169,29 +261,52 @@ impl TabWindow {
             .collect();
         let entries = self.command_palette.as_ref().map(|_| {
             let panes = tab.splits.place(self.area).panes.len();
-            command_palette::entries(&self.settings, &titles, self.current, panes)
+            let fonts = self.fonts.as_deref().unwrap_or_default();
+            command_palette::entries(&self.settings, &titles, self.current, panes, fonts)
         });
+        let is_maximized = self.window.is_maximized();
         let mut action = None;
         let mut outcome = None;
         let mut dragged = None;
         let mut output = ctx.run_ui(input, |ui| {
-            let new_action = tab_bar::show(ui, &titles, self.current, self.reveal_tab, &palette);
+            let look = &self.settings.window;
+            let place = look.tabs;
+            let tab_bar = TabBar {
+                titles: &titles,
+                current: self.current,
+                reveal: self.reveal_tab,
+                chrome: &chrome,
+            };
+            let is_merged = look.title_bar == TitleBar::Merged;
+            let mut new_action = None;
+            if is_merged {
+                let has_tabs = place == Tabs::Top;
+                new_action = title_bar::show(ui, look, &tab_bar, has_tabs, is_maximized);
+            }
+            if !is_merged || place != Tabs::Top {
+                let moves_window = look.title_bar == TitleBar::Hidden;
+                new_action = tab_bar.show(ui, place, moves_window).or(new_action);
+            }
             action = action.take().or(new_action);
 
-            self.area = ui.available_rect_before_wrap();
+            let area = ui.available_rect_before_wrap();
+            // The tabs have a margin of their own.
+            let mut inner = area.shrink(chrome.gap / 2.0);
+            if chrome.modern && (is_merged || place == Tabs::Top) {
+                inner.min.y = area.min.y - chrome.gap / 2.0;
+            }
+            self.area = inner;
             let placement = tab.splits.place(self.area);
-            let painter = ui.painter().with_clip_rect(self.area);
+            let painter = ui.painter().clone();
             for (id, area) in &placement.panes {
+                let area = area.shrink(chrome.gap / 2.0);
                 if let Some(pane) = self.panes.get_mut(id) {
-                    pane.draw(&painter, *area, &palette, self.settings.font.size);
+                    pane.draw(&painter, area, &self.settings, &chrome);
                 }
-                if *id == tab.active && placement.panes.len() > 1 {
-                    let stroke = Stroke::new(1.0, palette.get(Name::Foreground));
-                    painter.rect_stroke(*area, 0.0, stroke, StrokeKind::Inside);
-                }
+                let alone = placement.panes.len() == 1;
+                chrome.draw_pane_border(&painter, area, *id == tab.active, alone);
             }
             for (index, divider) in placement.dividers.iter().enumerate() {
-                painter.rect_filled(divider.line, 0.0, palette.get(Name::BrightBlack));
                 let icon = match divider.axis {
                     Axis::Horizontal => CursorIcon::ResizeHorizontal,
                     Axis::Vertical => CursorIcon::ResizeVertical,
@@ -200,17 +315,30 @@ impl TabWindow {
                 let response = ui
                     .interact(divider.grab_area(), id, Sense::drag())
                     .on_hover_and_drag_cursor(icon);
+                if !chrome.modern {
+                    painter.rect_filled(divider.line, 0.0, palette.get(Name::BrightBlack));
+                } else if response.hovered() || response.dragged() {
+                    painter.rect_filled(divider.line, 1.0, palette.get(Name::Accent));
+                }
                 if response.dragged()
                     && let Some(pos) = response.interact_pointer_pos()
                 {
                     dragged = Some((index, divider.ratio_at(pos)));
                 }
             }
-            if let Some(error) = self.settings_error.as_ref().or(self.shell_error.as_ref()) {
-                view::draw_notice(&painter, error, &palette);
+            let errors = [
+                &self.settings_error,
+                &self.wallpaper_error,
+                &self.shell_error,
+            ];
+            if let Some(error) = errors.into_iter().flatten().next() {
+                view::draw_notice(&painter.with_clip_rect(area), error, palette);
+            }
+            if let Some(edge) = self.edge {
+                ui.ctx().set_cursor_icon(title_bar::edge_cursor(edge));
             }
             if let (Some(shown), Some(entries)) = (&mut self.command_palette, &entries) {
-                let new_outcome = shown.show(ui.ctx(), entries, &palette);
+                let new_outcome = shown.show(ui.ctx(), entries, &chrome);
                 outcome = outcome.take().or(new_outcome);
             }
         });
@@ -222,8 +350,21 @@ impl TabWindow {
             &primitives,
             &mut output.textures_delta,
             output.pixels_per_point,
-            self.settings.effects,
-            palette.get(Name::Background),
+            &Look {
+                effects: self.settings.effects,
+                background: palette.get(Name::Background),
+                solid: if self.settings.glass.material == Material::None {
+                    1.0
+                } else {
+                    0.0
+                },
+                fit: self.settings.background.fit,
+                wallpaper_opacity: if self.settings.glass.material == Material::None {
+                    1.0
+                } else {
+                    self.settings.glass.opacity
+                },
+            },
         )?;
         if output
             .viewport_output
@@ -241,6 +382,17 @@ impl TabWindow {
             Some(Action::Select(index)) => self.show_tab(index),
             Some(Action::Close(index)) => self.close_tab(index),
             Some(Action::New) => self.new_tab(),
+            // These fail only if the button was released in the meantime.
+            Some(Action::Drag) => drop(self.window.drag_window()),
+            Some(Action::Menu) => {
+                let position = LogicalPosition::new(self.pointer.x, self.pointer.y);
+                self.window.show_window_menu(position);
+            }
+            Some(Action::Minimize) => self.window.set_minimized(true),
+            Some(Action::Maximize) => self.window.set_maximized(!is_maximized),
+            Some(Action::Exit) => {
+                let _ = self.proxy.send_event(UserEvent::Exit);
+            }
             None => {}
         }
         match outcome {
@@ -316,6 +468,9 @@ impl TabWindow {
     }
 
     pub fn on_window_event(&mut self, mut event: WindowEvent) {
+        if self.on_edge_event(&event) {
+            return;
+        }
         if let WindowEvent::CursorMoved { position, .. } = &mut event {
             *position = self
                 .screen
@@ -347,7 +502,7 @@ impl TabWindow {
             }
         }
         match event {
-            WindowEvent::Resized(size) if size.width > 0 && size.height > 0 => {
+            WindowEvent::Resized(size) if !self.is_minimized() => {
                 self.screen.resize(size);
                 self.window.request_redraw();
             }
@@ -392,6 +547,44 @@ impl TabWindow {
             }
             _ => {}
         }
+    }
+
+    /// Without a system title bar, a minimized window still has a size, but a tiny one.
+    fn is_minimized(&self) -> bool {
+        let size = self.window.inner_size();
+        size.width == 0 || size.height == 0 || self.window.is_minimized() == Some(true)
+    }
+
+    /// Resizes the window at its edges, when Windows doesn't. Returns whether it did.
+    fn on_edge_event(&mut self, event: &WindowEvent) -> bool {
+        match event {
+            WindowEvent::CursorMoved { position, .. } => {
+                let size = self.window.inner_size();
+                let size = self.to_points(size.width.into(), size.height.into());
+                let is_fixed = self.window.is_decorated() || self.window.is_maximized();
+                let edge = (!is_fixed)
+                    .then(|| {
+                        let pointer = self.to_points(position.x, position.y);
+                        title_bar::edge_at(pointer, size.to_vec2())
+                    })
+                    .flatten();
+                if edge != self.edge {
+                    self.edge = edge;
+                    self.window.request_redraw(); // It sets the pointer's shape.
+                }
+            }
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: MouseButton::Left,
+                ..
+            } => {
+                if let Some(edge) = self.edge {
+                    return self.window.drag_resize_window(edge).is_ok();
+                }
+            }
+            _ => {}
+        }
+        false
     }
 
     fn to_points(&self, x: f64, y: f64) -> Pos2 {
@@ -519,10 +712,17 @@ impl TabWindow {
                 self.update_active();
             }
             Command::Palette => self.toggle_command_palette(),
-            Command::Change(change) => match settings::change(&settings::path(), change) {
-                Ok(()) => self.load_settings(),
-                Err(error) => self.show_settings_error(&error),
-            },
+            Command::Change(change) => self.change_settings(&change),
+            Command::ChooseWallpaper => {
+                let proxy = self.proxy.clone();
+                // The dialog blocks its thread, and the window has to go on.
+                std::thread::spawn(move || {
+                    if let Some(path) = wallpaper::choose() {
+                        let change = Change::text("background", "image", path);
+                        let _ = proxy.send_event(UserEvent::ChangeSettings(change));
+                    }
+                });
+            }
             Command::OpenSettings => {
                 let path = settings::path();
                 // Windows has no default program for .toml files.
@@ -536,6 +736,13 @@ impl TabWindow {
         true
     }
 
+    pub fn change_settings(&mut self, change: &Change) {
+        match settings::change(&settings::path(), change) {
+            Ok(()) => self.load_settings(),
+            Err(error) => self.show_settings_error(&error),
+        }
+    }
+
     fn show_settings_error(&mut self, error: &dyn Display) {
         self.settings_error = Some(format!("{}: {error}", settings::path().display()));
         self.window.request_redraw();
@@ -544,6 +751,13 @@ impl TabWindow {
     fn toggle_command_palette(&mut self) {
         if self.command_palette.take().is_none() {
             self.command_palette = Some(CommandPalette::default());
+            if self.fonts.is_none() {
+                self.fonts = Some(Vec::new());
+                let proxy = self.proxy.clone();
+                std::thread::spawn(move || {
+                    let _ = proxy.send_event(UserEvent::Fonts(view::monospace_fonts()));
+                });
+            }
         } else {
             // Or egui would turn it off in the window, where the panes need it too.
             self.egui.set_allow_ime(false);

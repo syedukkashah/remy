@@ -13,11 +13,10 @@ use egui::epaint::text::{FontInsert, FontPriority, InsertFontFamily, VariationCo
 use egui::text::{LayoutJob, TextFormat};
 use egui::{Color32, FontData, FontDefinitions, FontFamily, FontId, Pos2, Rect, Stroke, Vec2};
 
+use crate::chrome::Chrome;
 use crate::colors::{Name, Palette};
 use crate::session::Size;
-use crate::settings::DEFAULT_FONT;
-
-const PADDING: f32 = 8.0;
+use crate::settings::{DEFAULT_FONT, DEFAULT_UI_FONT, Settings, Style};
 
 /// Where the cells are, in egui points.
 #[derive(Clone, Copy)]
@@ -27,18 +26,28 @@ pub struct Layout {
     cell: Vec2,
     /// Added after each character so that text lines up with whole-pixel cells.
     letter_spacing: f32,
+    /// From the top of a cell to its text.
+    text_top: f32,
     font_size: f32,
+    weight: f32,
+    bold_weight: f32,
 }
 
 impl Layout {
-    pub fn new(ctx: &egui::Context, area: Rect, font_size: f32) -> Self {
+    pub fn new(ctx: &egui::Context, area: Rect, settings: &Settings) -> Self {
+        let (font_settings, padding) = (&settings.font, settings.window.padding);
+        let font_size = font_settings.size;
         let scale = ctx.pixels_per_point();
         let font = FontId::monospace(font_size);
         let (width, height) =
             ctx.fonts_mut(|fonts| (fonts.glyph_width(&font, 'M'), fonts.row_height(&font)));
-        let pixels = Vec2::new((width * scale).round(), (height * scale).round()).max(Vec2::ONE);
+        let wanted = Vec2::new(
+            width + font_settings.letter_spacing,
+            height * font_settings.line_height,
+        );
+        let pixels = (wanted * scale).round().max(Vec2::ONE);
         let cell = pixels / scale;
-        let count = |space: f32, cell: f32| ((space - 2.0 * PADDING) / cell).max(1.0) as u16;
+        let count = |space: f32, cell: f32| ((space - 2.0 * padding) / cell).max(1.0) as u16;
         Self {
             size: Size {
                 // One column is too narrow for a wide character.
@@ -47,10 +56,13 @@ impl Layout {
                 cell_width: pixels.x as u16,
                 cell_height: pixels.y as u16,
             },
-            origin: ((area.min + Vec2::splat(PADDING)) * scale).round() / scale,
+            origin: ((area.min + Vec2::splat(padding)) * scale).round() / scale,
             cell,
             letter_spacing: cell.x - width,
+            text_top: ((cell.y - height) / 2.0 * scale).round() / scale,
             font_size,
+            weight: font_settings.weight,
+            bold_weight: font_settings.bold_weight,
         }
     }
 
@@ -101,13 +113,18 @@ pub fn draw<T: EventListener>(
     painter: &egui::Painter,
     layout: &Layout,
     term: &Term<T>,
-    palette: &Palette,
+    chrome: &Chrome,
     focused: bool,
 ) {
+    let palette = &chrome.palette;
     let content = term.renderable_content();
     let offset = content.display_offset as i32;
     let default_bg = palette.named(NamedColor::Background, content.colors);
-    painter.rect_filled(painter.clip_rect(), 0.0, default_bg);
+    painter.rect_filled(
+        painter.clip_rect(),
+        chrome.rounding,
+        default_bg.gamma_multiply(chrome.solid),
+    );
 
     let cursor = content.cursor;
     let cursor_color = palette.named(NamedColor::Cursor, content.colors);
@@ -190,13 +207,14 @@ pub fn draw<T: EventListener>(
         let area = layout.rect(run.line, run.column, run.next_column - run.column);
         let job = LayoutJob::single_section(run.text, text_format(layout, run.fg, run.flags));
         let galley = painter.layout_job(job);
+        let text_min = area.min + Vec2::new(0.0, layout.text_top);
         if run.text_is_lines {
             // Fonts draw these taller than the cell, to join up in looser layouts.
             painter
                 .with_clip_rect(area)
-                .galley(area.min, galley, run.fg);
+                .galley(text_min, galley, run.fg);
         } else {
-            painter.galley(area.min, galley, run.fg);
+            painter.galley(text_min, galley, run.fg);
         }
     }
 
@@ -233,9 +251,9 @@ fn text_format(layout: &Layout, color: Color32, flags: Flags) -> TextFormat {
         }
     };
     let (family, weight) = if flags.contains(Flags::BOLD) {
-        (bold_family(), 700.0)
+        (bold_family(), layout.bold_weight)
     } else {
-        (FontFamily::Monospace, 400.0)
+        (FontFamily::Monospace, layout.weight)
     };
     TextFormat {
         font_id: FontId::new(layout.font_size, family),
@@ -250,15 +268,21 @@ fn text_format(layout: &Layout, color: Color32, flags: Flags) -> TextFormat {
 }
 
 /// Shows a message along the bottom edge, over the terminal.
+const NOTICE_PADDING: f32 = 8.0;
+
 pub fn draw_notice(painter: &egui::Painter, text: &str, palette: &Palette) {
     let area = painter.clip_rect();
     let (fg, bg) = (palette.get(Name::Foreground), palette.get(Name::Background));
-    let width = area.width() - 2.0 * PADDING;
+    let width = area.width() - 2.0 * NOTICE_PADDING;
     let galley = painter.layout(text.into(), FontId::monospace(13.0), fg, width);
-    let top = area.max.y - galley.size().y - 2.0 * PADDING;
+    let top = area.max.y - galley.size().y - 2.0 * NOTICE_PADDING;
     painter.rect_filled(area.with_min_y(top), 0.0, bg);
     painter.hline(area.x_range(), top, Stroke::new(2.0, fg));
-    painter.galley(Pos2::new(area.min.x + PADDING, top + PADDING), galley, fg);
+    painter.galley(
+        Pos2::new(area.min.x + NOTICE_PADDING, top + NOTICE_PADDING),
+        galley,
+        fg,
+    );
 }
 
 /// Fonts either hold every weight in one file or come with a separate bold file. This family
@@ -267,47 +291,64 @@ fn bold_family() -> FontFamily {
     FontFamily::Name("bold".into())
 }
 
-/// Uses the font named `family`, with other Windows fonts for the characters it lacks.
+/// Uses the fonts in the settings, with other Windows fonts for the characters they lack.
 /// egui's own fonts stay as the last resort.
-pub fn install_fonts(ctx: &egui::Context, family: &str) -> Result<(), String> {
+pub fn install_fonts(ctx: &egui::Context, settings: &Settings) -> Result<(), String> {
     let mut fonts = FontDefinitions::default();
+    let (font, window) = (&settings.font, &settings.window);
+    let mut installed = None;
+    // The default fonts need no search, which would read every installed font.
+    let mut find = |fonts: &mut FontDefinitions, family: &str, weight: f32| {
+        let installed = installed.get_or_insert_with(|| {
+            let mut installed = fontdb::Database::new();
+            installed.load_system_fonts();
+            installed
+        });
+        let query = fontdb::Query {
+            families: &[fontdb::Family::Name(family)],
+            weight: fontdb::Weight(weight as u16),
+            ..Default::default()
+        };
+        let mut found = installed
+            .query(&query)
+            .and_then(|id| {
+                installed
+                    .with_face_data(id, |data, _| data.to_vec())
+                    .zip(installed.face(id))
+            })
+            .map(|(data, face)| (FontData::from_owned(data), face.index))
+            .ok_or_else(|| format!("No font named \"{family}\" is installed."))?;
+        found.0.index = found.1;
+        let name = format!("{family} {weight}");
+        fonts.font_data.insert(name.clone(), Arc::new(found.0));
+        Ok::<_, String>(name)
+    };
     let (mut regular, mut bold) = (Vec::new(), Vec::new());
-    // The default font needs no search, which would read every installed font.
-    if family != DEFAULT_FONT {
-        let mut installed = fontdb::Database::new();
-        installed.load_system_fonts();
-        for (weight, chain) in [
-            (fontdb::Weight::NORMAL, &mut regular),
-            (fontdb::Weight::BOLD, &mut bold),
-        ] {
-            let query = fontdb::Query {
-                families: &[fontdb::Family::Name(family)],
-                weight,
-                ..Default::default()
-            };
-            let mut font = installed
-                .query(&query)
-                .and_then(|id| {
-                    installed
-                        .with_face_data(id, |data, _| data.to_vec())
-                        .zip(installed.face(id))
-                })
-                .map(|(data, face)| (FontData::from_owned(data), face.index))
-                .ok_or_else(|| format!("No font named \"{family}\" is installed."))?;
-            font.0.index = font.1;
-            let name = format!("{family} {}", weight.0);
-            fonts.font_data.insert(name.clone(), Arc::new(font.0));
-            chain.push(name);
-        }
+    if font.family != DEFAULT_FONT {
+        regular.push(find(&mut fonts, &font.family, font.weight)?);
+        bold.push(find(&mut fonts, &font.family, font.bold_weight)?);
     }
-    let mut fallbacks = Vec::new();
-    for file in ["CascadiaMono.ttf", "consola.ttf", "seguisym.ttf"] {
-        if let Ok(data) = std::fs::read(windows_font(file)) {
-            fonts
-                .font_data
-                .insert(file.into(), Arc::new(FontData::from_owned(data)));
-            fallbacks.push(file.to_owned());
-        }
+    let mut ui_font = None;
+    if window.style == Style::Modern && window.font != DEFAULT_UI_FONT {
+        ui_font = Some(find(&mut fonts, &window.font, 400.0)?);
+    }
+
+    let mut add_file = |file: &str| {
+        let data = std::fs::read(windows_font(file)).ok()?;
+        let data = Arc::new(FontData::from_owned(data));
+        fonts.font_data.insert(file.into(), data);
+        Some(file.to_owned())
+    };
+    if window.style == Style::Modern && ui_font.is_none() {
+        ui_font = add_file("segoeui.ttf");
+    }
+    let mut fallbacks: Vec<_> = ["CascadiaMono.ttf", "consola.ttf", "seguisym.ttf"]
+        .into_iter()
+        .filter_map(add_file)
+        .collect();
+    if let Some(ui_font) = ui_font {
+        let chain = fonts.families.entry(FontFamily::Proportional).or_default();
+        chain.insert(0, ui_font);
     }
     fallbacks.extend(
         fonts
@@ -321,6 +362,21 @@ pub fn install_fonts(ctx: &egui::Context, family: &str) -> Result<(), String> {
     fonts.families.insert(bold_family(), bold);
     ctx.set_fonts(fonts);
     Ok(())
+}
+
+/// The installed fonts whose characters are all equally wide, in order. Takes a while.
+pub fn monospace_fonts() -> Vec<String> {
+    let mut installed = fontdb::Database::new();
+    installed.load_system_fonts();
+    let mut names: Vec<_> = installed
+        .faces()
+        .filter(|face| face.monospaced)
+        .filter_map(|face| face.families.first())
+        .map(|(name, _)| name.clone())
+        .collect();
+    names.sort_unstable();
+    names.dedup();
+    names
 }
 
 /// Finds fonts for characters that no installed font in `install_fonts` has.
@@ -372,7 +428,10 @@ mod tests {
             origin: Pos2::new(8.0, 8.0),
             cell: Vec2::new(10.0, 20.0),
             letter_spacing: 0.0,
+            text_top: 0.0,
             font_size: 15.0,
+            weight: 400.0,
+            bold_weight: 700.0,
         };
         let at = |x, y, offset| {
             let (point, side) = layout.cell_at(Pos2::new(x, y), offset);

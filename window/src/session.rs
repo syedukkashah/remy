@@ -13,7 +13,10 @@ use alacritty_terminal::grid::{Dimensions, Scroll};
 use alacritty_terminal::sync::FairMutex;
 use alacritty_terminal::term::{Config, Term, TermMode};
 use alacritty_terminal::tty::{self, Pty, Shell};
+use alacritty_terminal::vte::ansi::{CursorShape, CursorStyle};
 use windows_sys::Win32::System::Console::SetConsoleCtrlHandler;
+
+use crate::settings;
 
 /// Passes terminal events to whoever owns the session.
 #[derive(Clone)]
@@ -62,6 +65,7 @@ impl From<Size> for WindowSize {
 pub struct Session {
     pub term: Arc<FairMutex<Term<Listener>>>,
     size: Size,
+    cursor: settings::CursorStyle,
     sender: EventLoopSender,
     io_thread: Option<JoinHandle<(EventLoop<Pty, Listener>, State)>>,
 }
@@ -103,6 +107,7 @@ impl Session {
         Ok(Self {
             term,
             size,
+            cursor: settings::CursorStyle::default(),
             sender: event_loop.channel(),
             io_thread: Some(event_loop.spawn()),
         })
@@ -118,6 +123,26 @@ impl Session {
             self.term.lock().resize(size);
             let _ = self.sender.send(Msg::Resize(size.into()));
         }
+    }
+
+    /// The cursor to show, unless a program chooses another one.
+    pub fn set_cursor(&mut self, cursor: settings::CursorStyle) {
+        if cursor == self.cursor {
+            return;
+        }
+        self.cursor = cursor;
+        let shape = match cursor {
+            settings::CursorStyle::Block => CursorShape::Block,
+            settings::CursorStyle::Beam => CursorShape::Beam,
+            settings::CursorStyle::Underline => CursorShape::Underline,
+        };
+        self.term.lock().set_options(Config {
+            default_cursor_style: CursorStyle {
+                shape,
+                blinking: false,
+            },
+            ..Default::default()
+        });
     }
 
     /// Sends bytes to the shell. Sending fails only once the shell has exited.

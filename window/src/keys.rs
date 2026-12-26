@@ -6,7 +6,7 @@ use crate::settings::Change;
 use crate::splits::{Axis, Direction};
 
 /// What a shortcut or an entry of the command palette does.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Command {
     NewTab,
     /// Also closes the tab if the pane is the only one in it.
@@ -23,6 +23,8 @@ pub enum Command {
     /// Opens the command palette, or closes it.
     Palette,
     Change(Change),
+    /// Asks for a picture for the background.
+    ChooseWallpaper,
     OpenSettings,
 }
 
@@ -64,8 +66,8 @@ pub fn command(key: &Key, mods: ModifiersState) -> Option<Command> {
 }
 
 /// The shortcut of a command, to show to the user.
-pub fn shortcut(command: Command) -> Option<String> {
-    let arrow = |direction| match direction {
+pub fn shortcut(command: &Command) -> Option<String> {
+    let arrow = |direction: &Direction| match direction {
         Direction::Left => "Left",
         Direction::Right => "Right",
         Direction::Up => "Up",
@@ -83,7 +85,10 @@ pub fn shortcut(command: Command) -> Option<String> {
         Command::Resize(direction) => return Some(format!("Alt+Shift+{}", arrow(direction))),
         Command::SwitchShell => "Alt+P",
         Command::Palette => "Ctrl+Shift+P",
-        Command::SelectTab(_) | Command::Change(_) | Command::OpenSettings => return None,
+        Command::SelectTab(_)
+        | Command::Change(_)
+        | Command::ChooseWallpaper
+        | Command::OpenSettings => return None,
     };
     Some(keys.into())
 }
@@ -265,7 +270,7 @@ mod tests {
         commands.extend(directions.map(Command::Focus));
         commands.extend(directions.map(Command::Resize));
         for expected in commands {
-            let shown = shortcut(expected).unwrap();
+            let shown = shortcut(&expected).unwrap();
             let (mut mods, mut rest) = (NONE, shown.as_str());
             for (name, modifier) in [("Ctrl+", CTRL), ("Alt+", ALT), ("Shift+", SHIFT)] {
                 if let Some(after) = rest.strip_prefix(name) {
@@ -283,6 +288,6 @@ mod tests {
             };
             assert_eq!(command(&key, mods), Some(expected), "{shown}");
         }
-        assert_eq!(shortcut(Command::SelectTab(9)), None);
+        assert_eq!(shortcut(&Command::SelectTab(9)), None);
     }
 }

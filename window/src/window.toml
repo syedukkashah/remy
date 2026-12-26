@@ -1,13 +1,68 @@
 # Settings for the remy window. They apply as soon as you save this file.
 # Remove the # in front of a setting to change it.
-# The command palette (Ctrl+Shift+P) can change the theme, the text size and the effects.
+# The command palette (Ctrl+Shift+P) can change most of these too, and its "Look" commands set
+# several at once.
 
-# green, amber, ice or plain.
+# Retro: green, amber, ice or plain. Modern: midnight, carbon, moss, sakura, lagoon or ember.
+# Every theme works with both styles.
 #theme = "green"
 
 [font]
 #family = "Cascadia Mono"
 #size = 15
+# From 100 (thin) to 900 (black), if the font has them.
+#weight = 400
+#bold_weight = 700
+# Times the height that the font asks for, from 0.8 to 2.
+#line_height = 1
+# Space added between characters, from -2 to 10.
+#letter_spacing = 0
+
+[cursor]
+# block, beam or underline. Programs can change it.
+#shape = "block"
+
+[window]
+# retro or modern: how the tabs, the borders and the command palette look.
+#style = "retro"
+# top, bottom, side or hidden.
+#tabs = "top"
+# system: the title bar of Windows. merged: remy draws it, together with the tabs, so glass and
+# pictures go up to the top edge. hidden: none.
+#title_bar = "system"
+# For the merged title bar: its height from 28 to 80, and how solid its color is, from 0 to 1.
+#title_bar_height = 40
+#title_bar_opacity = 0
+# windows, dots or hidden, and left or right.
+#buttons = "windows"
+#buttons_side = "right"
+# The text when the tabs are elsewhere. {title} is the title of the tab.
+#title = "{title}"
+#logo = true
+# Space around the text, from 0 to 80.
+#padding = 8
+# These are for the modern style: round corners, space between panes, and the font of the tabs.
+#rounding = 8
+#gap = 8
+#font = "Segoe UI"
+
+[background]
+# A picture behind the text: a full path, a file in ~/.remy/wallpapers, or "desktop" for the
+# wallpaper of your desktop. Use single quotes around Windows paths: 'C:\Pictures\sky.jpg'
+#image = ""
+# cover, contain, stretch, center or tile.
+#fit = "cover"
+# How much of the picture shows, and how blurry it is, from 0 to 1.
+#opacity = 0.4
+#blur = 0
+
+[glass]
+# Lets the desktop show through the window: none, acrylic (blurred), mica (soft) or clear.
+#material = "none"
+# How solid the window is, from 0 to 1.
+#opacity = 0.6
+# Blurs what is under the command palette in the modern style.
+#frost = true
 
 # Each effect goes from 0 (off) to 1.
 [effects]
@@ -21,6 +76,8 @@
 #background = "#07100a"
 #cursor = "#8cf5a2"
 #selection = "#1f5a34"
+#accent = "#8cf5a2"
+#title_bar = "#07100a"
 #black = "#16241a"
 #red = "#f0625d"
 #green = "#4fd66b"

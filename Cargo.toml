@@ -12,6 +12,9 @@ crossterm = "0.29"
 nucleo-matcher = "0.3"
 tokio = { version = "1", features = ["macros", "process", "rt-multi-thread", "time"] }
 
+[build-dependencies]
+winresource = { version = "0.1", default-features = false }
+
 [workspace]
 members = ["window"]
 
