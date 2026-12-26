@@ -1,5 +1,6 @@
 //! Line input: brush's reedline editor, with remy's prompt and directory tracking around it.
 
+use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -56,10 +57,12 @@ impl InputBackend for RemyBackend {
             self.last_dir = Some(cwd.clone());
         }
 
+        let home = std::env::home_dir();
+        set_title(&prompt::display_dir(&cwd, home.as_deref()));
         prompt.prompt = prompt::render(&prompt::State {
             git: prompt::git_status(&cwd).await,
             cwd: &cwd,
-            home: std::env::home_dir().as_deref(),
+            home: home.as_deref(),
             venv: venv.as_deref(),
             status,
             elapsed,
@@ -78,5 +81,14 @@ impl InputBackend for RemyBackend {
 
     fn set_read_buffer(&mut self, buffer: String, cursor: usize) {
         self.editor.set_read_buffer(buffer, cursor);
+    }
+}
+
+/// Names the terminal's tab after the folder. Set at every prompt, since programs change it too.
+fn set_title(title: &str) {
+    let mut stdout = std::io::stdout();
+    if stdout.is_terminal() {
+        // Without a title, the shell still works.
+        let _ = write!(stdout, "\x1b]0;{title}\x07").and_then(|()| stdout.flush());
     }
 }

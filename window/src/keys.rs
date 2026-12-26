@@ -1,6 +1,56 @@
-//! Turns key presses into the bytes a terminal program expects.
+//! Turns key presses into commands for the window, or the bytes a terminal program expects.
 
 use winit::keyboard::{Key, ModifiersState, NamedKey};
+
+use crate::splits::{Axis, Direction};
+
+/// What a shortcut does with the tabs and panes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Command {
+    NewTab,
+    /// Also closes the tab if the pane is the only one in it.
+    ClosePane,
+    NextTab,
+    PreviousTab,
+    /// Counts from 0.
+    SelectTab(usize),
+    Split(Axis),
+    Focus(Direction),
+    Resize(Direction),
+}
+
+/// The shortcuts are those of Windows Terminal.
+pub fn command(key: &Key, mods: ModifiersState) -> Option<Command> {
+    let direction = match key {
+        Key::Named(NamedKey::ArrowLeft) => Some(Direction::Left),
+        Key::Named(NamedKey::ArrowRight) => Some(Direction::Right),
+        Key::Named(NamedKey::ArrowUp) => Some(Direction::Up),
+        Key::Named(NamedKey::ArrowDown) => Some(Direction::Down),
+        _ => None,
+    };
+    let (ctrl, alt, shift) = (mods.control_key(), mods.alt_key(), mods.shift_key());
+    match (ctrl, alt, shift, key) {
+        (true, false, false, Key::Named(NamedKey::Tab)) => Some(Command::NextTab),
+        (true, false, true, Key::Named(NamedKey::Tab)) => Some(Command::PreviousTab),
+        (true, false, true, Key::Character(c)) => match c.to_ascii_lowercase().as_str() {
+            "t" => Some(Command::NewTab),
+            "w" => Some(Command::ClosePane),
+            _ => None,
+        },
+        (true, true, false, Key::Character(c)) => match c.parse() {
+            Ok(number @ 1..=9) => Some(Command::SelectTab(number - 1)),
+            _ => None,
+        },
+        (false, true, true, Key::Character(c)) => match c.as_str() {
+            "+" | "=" => Some(Command::Split(Axis::Horizontal)),
+            "-" | "_" => Some(Command::Split(Axis::Vertical)),
+            _ => None,
+        },
+        (false, true, true, _) => direction.map(Command::Resize),
+        (false, true, false, _) => direction.map(Command::Focus),
+        _ => None,
+    }
+}
 
 /// `text` is what the key types. `app_cursor` is the terminal's cursor key mode.
 pub fn encode(
@@ -132,5 +182,24 @@ mod tests {
         assert_eq!(named(NamedKey::Delete, ALT, false).unwrap(), b"\x1b[3;3~");
         assert_eq!(named(NamedKey::F4, ALT, false), None);
         assert_eq!(named(NamedKey::Shift, NONE, false), None);
+    }
+
+    #[test]
+    fn shortcuts() {
+        let ctrl_shift = CTRL | ModifiersState::SHIFT;
+        let alt_shift = ALT | ModifiersState::SHIFT;
+        let typed = |c: &str, mods| command(&Key::Character(c.into()), mods);
+        assert_eq!(typed("T", ctrl_shift), Some(Command::NewTab));
+        assert_eq!(typed("t", CTRL), None);
+        assert_eq!(typed("9", CTRL | ALT), Some(Command::SelectTab(8)));
+        assert_eq!(typed("0", CTRL | ALT), None);
+        let split = Command::Split(Axis::Vertical);
+        assert_eq!(typed("_", alt_shift), Some(split));
+
+        let left = |mods| command(&Key::Named(NamedKey::ArrowLeft), mods);
+        assert_eq!(left(ALT), Some(Command::Focus(Direction::Left)));
+        assert_eq!(left(alt_shift), Some(Command::Resize(Direction::Left)));
+        assert_eq!(left(CTRL), None);
+        assert_eq!(left(NONE), None);
     }
 }

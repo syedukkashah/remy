@@ -59,7 +59,7 @@ pub fn render(state: &State<'_>) -> String {
     out
 }
 
-fn display_dir(cwd: &Path, home: Option<&Path>) -> String {
+pub fn display_dir(cwd: &Path, home: Option<&Path>) -> String {
     let shown = match home.and_then(|home| cwd.strip_prefix(home).ok()) {
         Some(rest) if rest.as_os_str().is_empty() => "~".to_string(),
         Some(rest) => format!("~/{}", rest.display()),
