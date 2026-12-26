@@ -5,6 +5,7 @@
 //! and fuzzy history search.
 
 mod backend;
+mod jump;
 mod launcher;
 mod prompt;
 mod unix_tools;
@@ -15,6 +16,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use brush_builtins::{BuiltinSet, ShellBuilderExt};
+use brush_core::builtins::Registration;
 use brush_core::{ProfileLoadBehavior, RcLoadBehavior, Shell, SourceInfo};
 use brush_interactive::{InteractiveOptions, InteractiveShell, UIOptions};
 
@@ -103,6 +105,7 @@ async fn run(invocation: Invocation) -> Result<u8, Error> {
         .shell_name(invocation.name)
         .shell_args(invocation.args.clone())
         .default_builtins(BuiltinSet::BashMode)
+        .builtin("z", Registration::of::<jump::JumpCommand>())
         .build()
         .await?;
 

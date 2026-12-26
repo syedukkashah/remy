@@ -1,5 +1,6 @@
-//! Line input: brush's reedline editor with remy's prompt.
+//! Line input: brush's reedline editor, with remy's prompt and directory tracking around it.
 
+use std::path::PathBuf;
 use std::time::Instant;
 
 use brush_core::ShellExtensions;
@@ -8,12 +9,13 @@ use brush_interactive::{
     UIOptions,
 };
 
-use crate::prompt;
+use crate::{jump, prompt};
 
 pub struct RemyBackend {
     editor: ReedlineInputBackend,
     /// When the command now running was entered.
     command_started: Option<Instant>,
+    last_dir: Option<PathBuf>,
 }
 
 impl RemyBackend {
@@ -24,6 +26,7 @@ impl RemyBackend {
         Ok(Self {
             editor: ReedlineInputBackend::new(options, shell)?,
             command_started: None,
+            last_dir: None,
         })
     }
 }
@@ -43,6 +46,15 @@ impl InputBackend for RemyBackend {
                 shell.env_str("VIRTUAL_ENV").map(|v| v.into_owned()),
             )
         };
+
+        if self.last_dir.as_ref() != Some(&cwd) {
+            // The shell's starting directory is not a visit.
+            if self.last_dir.is_some() {
+                // Losing a visit only affects ranking, so it must not disturb the prompt.
+                let _ = jump::record_visit(&cwd);
+            }
+            self.last_dir = Some(cwd.clone());
+        }
 
         prompt.prompt = prompt::render(&prompt::State {
             git: prompt::git_status(&cwd).await,
