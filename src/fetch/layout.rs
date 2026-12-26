@@ -86,7 +86,9 @@ pub fn info(config: &Config, max_width: usize) -> Vec<String> {
     let text_width = wanted.min(max_width.saturating_sub(around));
 
     let mut lines = Vec::new();
-    let title = fill_in(&config.title);
+    // A name can be longer than the window is wide.
+    let shorten = |text: String| fit(&text, text.chars().count().min(max_width));
+    let title = shorten(fill_in(&config.title));
     if !title.is_empty() {
         lines.push(format!("{BOLD}{}{title}{RESET}", config.title_color.code()));
         lines.push(String::new());
@@ -95,7 +97,7 @@ pub fn info(config: &Config, max_width: usize) -> Vec<String> {
         draw_box(&mut lines, config, settings, rows, label_width, text_width);
         lines.push(String::new());
     }
-    let footer = fill_in(&config.footer);
+    let footer = shorten(fill_in(&config.footer));
     if !footer.is_empty() {
         lines.push(format!("{}{footer}{RESET}", config.footer_color.code()));
     }
@@ -237,7 +239,7 @@ fn first_line(command: &str) -> String {
     run().unwrap_or_else(|error| error.to_string())
 }
 
-/// `{user}`, `{greeting}` and every item can stand in the user's texts.
+/// `{greeting}` and every item can stand in the user's texts.
 fn fill_in(text: &str) -> String {
     let mut text = text.to_owned();
     if text.contains("{greeting}") {
@@ -311,6 +313,15 @@ mod tests {
                 assert!(rows[0] <= max_width, "{border} {max_width}: {widths:?}");
             }
         }
+    }
+
+    #[test]
+    fn long_names_fit() {
+        let name = "a very long name ".repeat(5);
+        let text = format!("title = 'Welcome, {name}'\nfooter = '{name}'\ndots = ''\nbox = []");
+        let lines = info(&toml::from_str(&text).unwrap(), 30);
+        assert_eq!(lines[0].matches('…').count(), 1);
+        assert!(lines.iter().all(|line| width_of(line) <= 30), "{lines:#?}");
     }
 
     #[test]

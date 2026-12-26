@@ -56,7 +56,7 @@ impl Default for Config {
         Self {
             on_start: OnStart::default(),
             art: ArtSettings::default(),
-            title: "{greeting}, {user}".into(),
+            title: "Welcome, {name}".into(),
             title_color: Paint::Theme(97),
             footer: "Anyone can cook.".into(),
             footer_color: Paint::Theme(93),

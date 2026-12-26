@@ -4,8 +4,9 @@
 # When a shell shows it by itself: first (only the first shell of a window), always or never.
 #on_start = "first"
 
-# These texts can have {greeting}, {user} and every item from the list below in them.
-#title = "{greeting}, {user}"
+# These texts can have every item from the list below in them, such as {name}, and {greeting},
+# which is "Good morning", "Good afternoon" or "Good evening".
+#title = "Welcome, {name}"
 #footer = "Anyone can cook."
 # Colors are the theme's, such as "cyan", "bright_cyan" or "text", or exact, such as "#8cf5a2".
 #title_color = "bright_white"
@@ -48,8 +49,8 @@
 #full_color = "bright_red"
 
 # The boxes. With one of your own, only yours are shown, so remove the # from those to keep.
-# Items: user, host, os, kernel, uptime, shell, terminal, cpu, gpu, ram, swap, drives, display,
-# battery, folder, date, time, scoop, locale.
+# Items: name (yours, as Windows shows it), user (of the account), host, os, kernel, uptime, shell,
+# terminal, cpu, gpu, ram, swap, drives, display, battery, folder, date, time, scoop, locale.
 # Your own items: { label = "EDITOR", text = "vim" }, or with a command, which makes it slower:
 # { label = "NODE", run = "node --version" }. A box can have its own border = "double" too.
 

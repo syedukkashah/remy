@@ -18,6 +18,7 @@ tokio = { version = "1", features = ["macros", "process", "rt-multi-thread", "ti
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
+    "Win32_Security_Authentication_Identity",
     "Win32_Storage_FileSystem",
     "Win32_System_Power",
     "Win32_System_Registry",

@@ -5,6 +5,7 @@ use std::ptr::{null, null_mut};
 
 use windows_sys::Win32::Foundation::SYSTEMTIME;
 use windows_sys::Win32::Graphics::Gdi::{DEVMODEW, ENUM_CURRENT_SETTINGS, EnumDisplaySettingsW};
+use windows_sys::Win32::Security::Authentication::Identity::{GetUserNameExW, NameDisplay};
 use windows_sys::Win32::Storage::FileSystem::{
     GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives,
 };
@@ -26,9 +27,9 @@ pub struct Row {
 }
 
 /// Every item that the settings can name.
-pub const ITEMS: [&str; 19] = [
-    "user", "host", "os", "kernel", "uptime", "shell", "terminal", "cpu", "gpu", "ram", "swap",
-    "drives", "display", "battery", "folder", "date", "time", "scoop", "locale",
+pub const ITEMS: [&str; 20] = [
+    "name", "user", "host", "os", "kernel", "uptime", "shell", "terminal", "cpu", "gpu", "ram",
+    "swap", "drives", "display", "battery", "folder", "date", "time", "scoop", "locale",
 ];
 
 /// The rows for one item. Empty if the computer doesn't have it.
@@ -52,6 +53,7 @@ pub fn rows(item: &str) -> Vec<Row> {
         })
     };
     match item {
+        "name" => text(full_name().or_else(user)),
         "user" => text(user()),
         "host" => text(host()),
         "os" => text(os()),
@@ -130,6 +132,18 @@ pub fn rows(item: &str) -> Vec<Row> {
 
 const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
+/// The person's name, as on the sign-in screen. None if the account has only a short name.
+fn full_name() -> Option<String> {
+    let mut name = [0_u16; 256];
+    let mut length = name.len() as u32;
+    // SAFETY: `length` is the room in `name`.
+    let found = unsafe { GetUserNameExW(NameDisplay, name.as_mut_ptr(), &mut length) };
+    let name = String::from_utf16_lossy(name.get(..length as usize)?);
+    let name = name.trim();
+    (found && !name.is_empty()).then(|| name.to_owned())
+}
+
+/// The name of the account.
 pub fn user() -> Option<String> {
     std::env::var("USERNAME").ok()
 }
