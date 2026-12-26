@@ -14,6 +14,7 @@ mod shell;
 mod splits;
 mod tab_bar;
 mod title_bar;
+mod update;
 mod view;
 mod wallpaper;
 mod window;

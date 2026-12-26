@@ -46,6 +46,20 @@ pub struct Settings {
     pub background: Background,
     pub glass: Glass,
     pub effects: Effects,
+    pub update: Update,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Update {
+    /// See update.rs.
+    pub automatic: bool,
+}
+
+impl Default for Update {
+    fn default() -> Self {
+        Self { automatic: true }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]

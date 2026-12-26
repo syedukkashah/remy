@@ -1,0 +1,51 @@
+# Builds a release when a version tag, such as v0.2.0, is pushed. Every installed remy then updates
+# itself. Started by hand, it only checks that everything builds.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      # Works on computers without the Visual C++ runtime.
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compare the tag with the version in Cargo.toml
+        if: github.ref_type == 'tag'
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "remy").version')
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::The tag is $GITHUB_REF_NAME, but Cargo.toml says $version."
+            exit 1
+          fi
+      - run: cargo build --workspace --locked
+      - run: cargo test --workspace --locked
+      - run: cargo build --release --workspace --locked
+      - name: Pack
+        run: |
+          mkdir pack
+          cp target/release/remy.exe target/release/remy-window.exe pack/
+          cd pack && 7z a ../remy-windows-x64.zip .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: remy-windows-x64
+          path: remy-windows-x64.zip
+      - name: Publish
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The release exists already if it was made on the website.
+          gh release view "$GITHUB_REF_NAME" || gh release create "$GITHUB_REF_NAME" --generate-notes --verify-tag
+          gh release upload "$GITHUB_REF_NAME" remy-windows-x64.zip --clobber

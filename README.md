@@ -19,18 +19,30 @@ Linux commands and PowerShell in one Windows terminal window.
 
 ## Install
 
-Needs [Rust](https://rustup.rs) with the MSVC build tools. In PowerShell:
+In PowerShell:
 
 ```powershell
-.\install.ps1
+irm https://raw.githubusercontent.com/syedukkashah/remy/master/get.ps1 | iex
 ```
 
-This adds remy to the Start menu, in its own window, and to Windows Terminal. Run it again to update.
+This adds remy to the Start menu, in its own window, and to Windows Terminal. It needs no
+administrator rights. From then on it updates itself: a new window looks for a new release, and the
+next window has it. `automatic = false` under `[update]` in `~/.remy/window.toml` turns that off.
 
-The window has tabs, split panes and retro looks. `Ctrl+Shift+P` lists everything it can do. Its
-settings are in `~/.remy/window.toml`.
+To build it yourself, get [Rust](https://rustup.rs) with the MSVC build tools and run
+`.\install.ps1`.
 
 To open remy by default in Windows Terminal, choose it under Settings > Startup > Default profile.
+
+## Make it yours
+
+- **Window:** `Ctrl+Shift+P` lists everything it can do. The `Look:` commands change it all at once:
+  modern, glass, floating, neon or retro. Themes, fonts, glass, wallpapers, tabs, the title bar and
+  effects are settings of their own, in `~/.remy/window.toml`. Changes show as soon as you save.
+- **Wallpapers:** choose a picture from the palette, or put yours in `~/.remy/wallpapers`.
+- **Greeting:** `fetch` shows character art next to facts about your computer. `fetch --gallery`
+  shows every picture, `fetch blackhole --animate` moves one, and `fetch C:/cat.png` draws your own.
+  `fetch --config` opens its settings.
 
 Put your own aliases and settings in `~/.remyrc`.
 
@@ -44,3 +56,14 @@ Put your own aliases and settings in `~/.remyrc`.
 cargo test --workspace
 cargo clippy --workspace --all-targets
 ```
+
+## Releases
+
+Set `version` in `Cargo.toml`, run `cargo check` to update `Cargo.lock`, and commit both. Then push
+a tag with the same version:
+
+```bash
+git tag v0.2.0 && git push origin master v0.2.0
+```
+
+GitHub builds the release, and every installed remy updates itself to it.

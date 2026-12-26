@@ -352,6 +352,9 @@ impl Pane {
 mod tests {
     use std::sync::mpsc::{Receiver, Sender, channel};
 
+    use alacritty_terminal::grid::Dimensions;
+    use alacritty_terminal::index::{Column, Line, Point};
+
     use crate::settings::Settings;
     use crate::shell::State;
 
@@ -385,6 +388,26 @@ mod tests {
                 return;
             }
             assert!(Instant::now() < deadline, "{state:?} is not {expected:?}");
+            if let Ok((kind, event)) = events.1.recv_timeout(Duration::from_millis(50)) {
+                pane.answer(kind, event, &Settings::default().palette());
+            }
+        }
+    }
+
+    /// Answers the shells until the shown one has `expected` on its screen.
+    #[track_caller]
+    fn wait_for_text(pane: &Pane, events: &Events, expected: &str) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let text = {
+                let term = pane.session().unwrap().term.lock();
+                let end = Point::new(term.bottommost_line(), term.last_column());
+                term.bounds_to_string(Point::new(Line(0), Column(0)), end)
+            };
+            if text.contains(expected) {
+                return;
+            }
+            assert!(Instant::now() < deadline, "no {expected:?} in:\n{text}");
             if let Ok((kind, event)) = events.1.recv_timeout(Duration::from_millis(50)) {
                 pane.answer(kind, event, &Settings::default().palette());
             }
@@ -448,8 +471,11 @@ mod tests {
         wait_for(&pane, &events, true, r"C:\Users");
 
         // A running program doesn't get the key press, and its shell stays where it is.
+        // Programs can miss a Ctrl+C while they start, so this waits until `cat` answers.
         pane.type_text("cat\r".into());
         wait_for(&pane, &events, false, r"C:\Users");
+        pane.type_text("ready\r".into());
+        wait_for_text(&pane, &events, "ready\nready");
         pane.switch_shell();
         pane.type_text("cd $kept\\Public\r".into());
         wait_for(&pane, &events, true, r"C:\Users\Public");

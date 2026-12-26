@@ -29,6 +29,7 @@ use crate::shell::Kind;
 use crate::splits::{self, Axis, PaneId, Placement, Splits};
 use crate::tab_bar::{Action, TabBar};
 use crate::title_bar;
+use crate::update;
 use crate::wallpaper::{self, Picture};
 use crate::{Error, TITLE, UserEvent, view};
 
@@ -134,6 +135,9 @@ impl TabWindow {
         this.new_tab();
         this.redraw()?;
         this.window.set_visible(true);
+        if this.settings.update.automatic {
+            std::thread::spawn(update::run);
+        }
         Ok(this)
     }
 

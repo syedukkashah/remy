@@ -1,6 +1,6 @@
 [package]
 name = "remy"
-version = "0.1.0"
+version.workspace = true
 edition = "2024"
 description = "A bash shell for Windows"
 
@@ -26,6 +26,10 @@ windows-sys = { version = "0.61", features = [
 
 [build-dependencies]
 winresource = { version = "0.1", default-features = false }
+
+[workspace.package]
+# Of remy and its window. See "Releases" in the README.
+version = "0.1.0"
 
 [workspace]
 members = ["picture", "window"]

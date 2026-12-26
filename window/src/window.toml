@@ -64,6 +64,10 @@
 # Blurs what is under the command palette in the modern style.
 #frost = true
 
+[update]
+# Whether a new window looks for a new release of remy on GitHub, and installs it for the next one.
+#automatic = true
+
 # Each effect goes from 0 (off) to 1.
 [effects]
 #glow = 0.5
