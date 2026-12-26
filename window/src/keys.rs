@@ -1,0 +1,136 @@
+//! Turns key presses into the bytes a terminal program expects.
+
+use winit::keyboard::{Key, ModifiersState, NamedKey};
+
+/// `text` is what the key types. `app_cursor` is the terminal's cursor key mode.
+pub fn encode(
+    key: &Key,
+    text: Option<&str>,
+    mods: ModifiersState,
+    app_cursor: bool,
+) -> Option<Vec<u8>> {
+    let (ctrl, alt) = (mods.control_key(), mods.alt_key());
+    let bytes = match key {
+        Key::Named(named) => match named {
+            NamedKey::Enter => b"\r".to_vec(),
+            NamedKey::Escape => b"\x1b".to_vec(),
+            NamedKey::Backspace if ctrl => vec![0x08],
+            NamedKey::Backspace => vec![0x7f],
+            NamedKey::Tab if mods.shift_key() => b"\x1b[Z".to_vec(),
+            NamedKey::Tab => b"\t".to_vec(),
+            NamedKey::Space if ctrl => vec![0],
+            NamedKey::Space => b" ".to_vec(),
+            // Function keys carry Alt in their own sequence.
+            _ => return function_key(*named, mods, app_cursor),
+        },
+        Key::Character(typed) if ctrl => control_byte(typed)
+            .map(|byte| vec![byte])
+            .unwrap_or_else(|| typed.as_bytes().to_vec()),
+        _ => text?.as_bytes().to_vec(),
+    };
+    Some(if alt {
+        [b"\x1b", &bytes[..]].concat()
+    } else {
+        bytes
+    })
+}
+
+fn control_byte(typed: &str) -> Option<u8> {
+    let &[byte] = typed.as_bytes() else {
+        return None;
+    };
+    match byte {
+        b'a'..=b'z' | b'A'..=b'Z' | b'[' | b'\\' | b']' | b'^' | b'_' | b'@' => Some(byte & 0x1f),
+        b'2' => Some(0),
+        b'6' => Some(0x1e),
+        b'-' | b'/' => Some(0x1f),
+        b'?' => Some(0x7f),
+        _ => None,
+    }
+}
+
+fn function_key(key: NamedKey, mods: ModifiersState, app_cursor: bool) -> Option<Vec<u8>> {
+    // Alt+F4 closes the window.
+    if key == NamedKey::F4 && mods.alt_key() {
+        return None;
+    }
+    let modifier = 1
+        + u8::from(mods.shift_key())
+        + 2 * u8::from(mods.alt_key())
+        + 4 * u8::from(mods.control_key());
+    let letter = |letter: char, ss3: bool| match modifier {
+        1 if ss3 => format!("\x1bO{letter}"),
+        1 => format!("\x1b[{letter}"),
+        _ => format!("\x1b[1;{modifier}{letter}"),
+    };
+    let number = |number: u8| match modifier {
+        1 => format!("\x1b[{number}~"),
+        _ => format!("\x1b[{number};{modifier}~"),
+    };
+    let sequence = match key {
+        NamedKey::ArrowUp => letter('A', app_cursor),
+        NamedKey::ArrowDown => letter('B', app_cursor),
+        NamedKey::ArrowRight => letter('C', app_cursor),
+        NamedKey::ArrowLeft => letter('D', app_cursor),
+        NamedKey::Home => letter('H', app_cursor),
+        NamedKey::End => letter('F', app_cursor),
+        NamedKey::F1 => letter('P', true),
+        NamedKey::F2 => letter('Q', true),
+        NamedKey::F3 => letter('R', true),
+        NamedKey::F4 => letter('S', true),
+        NamedKey::Insert => number(2),
+        NamedKey::Delete => number(3),
+        NamedKey::PageUp => number(5),
+        NamedKey::PageDown => number(6),
+        NamedKey::F5 => number(15),
+        NamedKey::F6 => number(17),
+        NamedKey::F7 => number(18),
+        NamedKey::F8 => number(19),
+        NamedKey::F9 => number(20),
+        NamedKey::F10 => number(21),
+        NamedKey::F11 => number(23),
+        NamedKey::F12 => number(24),
+        _ => return None,
+    };
+    Some(sequence.into_bytes())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NONE: ModifiersState = ModifiersState::empty();
+    const CTRL: ModifiersState = ModifiersState::CONTROL;
+    const ALT: ModifiersState = ModifiersState::ALT;
+
+    fn typed(text: &str, mods: ModifiersState) -> Option<Vec<u8>> {
+        encode(&Key::Character(text.into()), Some(text), mods, false)
+    }
+
+    fn named(key: NamedKey, mods: ModifiersState, app_cursor: bool) -> Option<Vec<u8>> {
+        encode(&Key::Named(key), None, mods, app_cursor)
+    }
+
+    #[test]
+    fn text_keys() {
+        assert_eq!(typed("é", NONE).unwrap(), "é".as_bytes());
+        assert_eq!(typed("r", CTRL).unwrap(), b"\x12");
+        assert_eq!(typed("/", CTRL).unwrap(), b"\x1f");
+        assert_eq!(typed("p", ALT).unwrap(), b"\x1bp");
+        assert_eq!(named(NamedKey::Space, CTRL, false).unwrap(), b"\0");
+        assert_eq!(named(NamedKey::Backspace, NONE, false).unwrap(), b"\x7f");
+    }
+
+    #[test]
+    fn function_keys() {
+        assert_eq!(named(NamedKey::ArrowUp, NONE, false).unwrap(), b"\x1b[A");
+        assert_eq!(named(NamedKey::ArrowUp, NONE, true).unwrap(), b"\x1bOA");
+        assert_eq!(
+            named(NamedKey::ArrowLeft, CTRL, true).unwrap(),
+            b"\x1b[1;5D"
+        );
+        assert_eq!(named(NamedKey::Delete, ALT, false).unwrap(), b"\x1b[3;3~");
+        assert_eq!(named(NamedKey::F4, ALT, false), None);
+        assert_eq!(named(NamedKey::Shift, NONE, false), None);
+    }
+}
