@@ -4,10 +4,10 @@
 
 Created in [T3 Code](https://t3.codes).
 
-A bash shell for Windows that replaces Git Bash and PowerShell in one window.
+Linux commands and PowerShell in one Windows terminal window.
 
 - **Bash:** runs bash syntax and scripts, using [brush](https://github.com/reubeno/brush).
-- **Unix tools:** `grep`, `sed`, `find` and the rest are the GNU versions that come with
+- **Linux commands:** `grep`, `sed`, `find` and the rest are the GNU versions that come with
   [Git for Windows](https://git-scm.com/download/win), which has to stay installed.
 - **PowerShell:** `Alt+P` switches the window to PowerShell and back. The current folder follows
   you both ways. Environment variables set in PowerShell don't come back.
